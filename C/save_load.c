@@ -1,3 +1,4 @@
+#include <math.h>
 #include "save_load.h"
 #include "shop.h"
 
@@ -80,17 +81,33 @@ int load_game(Player *player, Shop *shop, double *aplicar) {
     }
 
     loaded_player.nome[PLAYER_NAME_MAX - 1] = '\0';
-    if (loaded_player.next_asc_bits <= 0.0) {
+    if (!isfinite(loaded_player.bits) || loaded_player.bits < 0.0) {
+        loaded_player.bits = 0.0;
+    }
+    if (!isfinite(loaded_player.total_bits_earned) || loaded_player.total_bits_earned < 0.0) {
+        loaded_player.total_bits_earned = 0.0;
+    }
+    if (!isfinite(loaded_player.next_asc_bits) || loaded_player.next_asc_bits <= 0.0) {
         loaded_player.next_asc_bits = INITIAL_ASCENSION_BITS;
     }
     if (loaded_player.prestige_level < 0) {
         loaded_player.prestige_level = 0;
     }
+    if (loaded_player.cont_asc < 0) {
+        loaded_player.cont_asc = 0;
+    }
+    if (loaded_player.ascension_count < 0) {
+        loaded_player.ascension_count = 0;
+    }
 
     *player = loaded_player;
     for (int i = 0; i < NUM_UPGRADES; i++) {
-        shop->items[i].quantidade = items_data[i].quantidade;
-        shop->items[i].preco = items_data[i].preco;
+        int qty = items_data[i].quantidade >= 0 ? items_data[i].quantidade : 0;
+        double price = (isfinite(items_data[i].preco) && items_data[i].preco > 0.0)
+            ? items_data[i].preco
+            : shop->items[i].preco;
+        shop->items[i].quantidade = qty;
+        shop->items[i].preco = price;
     }
     *aplicar = calculate_total_bonus(shop);
 

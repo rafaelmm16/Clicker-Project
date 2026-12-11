@@ -53,7 +53,10 @@ void run_shop(Player *player, Shop *shop, double *aplicar) {
         print_shop_menu(shop);
         printf("\nSeus Bits: %.2f\n", player->bits);
 
-        if (!read_int("\nQual irá comprar (-1 ou 9 para sair): ", &comprauni)) {
+        char prompt[64];
+        snprintf(prompt, sizeof(prompt), "\nQual irá comprar (-1 ou %d para sair): ", exit_option);
+
+        if (!read_int(prompt, &comprauni)) {
             if (feof(stdin)) {
                 break;
             }

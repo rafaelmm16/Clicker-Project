@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent, PointerEvent } from "react";
+import { useEffect, useState, type MouseEvent, type PointerEvent } from "react";
 import {
   Activity,
   Bot,
@@ -81,6 +81,23 @@ export function ClickerCore({
   const progressPct = Math.min(100, (state.bits / state.nextAscBits) * 100);
   const isBoosted = activeTempMultiplier > 1;
 
+  const [eventNow, setEventNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!activeEvent) return;
+    const id = window.setInterval(() => {
+      setEventNow(Date.now());
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [activeEvent]);
+
+  const eventRemainingMs = activeEvent
+    ? Math.max(0, activeEvent.expiresAt - eventNow)
+    : 0;
+  const eventRemainingPct = activeEvent
+    ? Math.min(100, (eventRemainingMs / activeEvent.durationMs) * 100)
+    : 0;
+
   const getRelativeCoords = (
     el: HTMLButtonElement,
     clientX: number,
@@ -94,12 +111,17 @@ export function ClickerCore({
   };
 
   const handleButtonClick = (e: MouseEvent<HTMLButtonElement>) => {
-    onClickBits(getRelativeCoords(e.currentTarget, e.clientX, e.clientY));
+    // Cliques de mouse/toque já são processados no pointerDown; mantém acessibilidade por teclado (Enter)
+    if (e.detail === 0) {
+      onClickBits();
+    }
   };
 
   const handlePointerDown = (e: PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
-    onStartHoldClick(getRelativeCoords(e.currentTarget, e.clientX, e.clientY));
+    const coords = getRelativeCoords(e.currentTarget, e.clientX, e.clientY);
+    onClickBits(coords);
+    onStartHoldClick(coords);
   };
 
   return (
@@ -109,22 +131,30 @@ export function ClickerCore({
         <button
           type="button"
           onClick={onClaimEvent}
-          className="flex w-full animate-pulse cursor-pointer items-center justify-between gap-2 rounded-lg border border-amber-400/80 bg-gradient-to-r from-amber-500/20 via-fuchsia-500/20 to-cyan-500/20 px-3.5 py-2.5 text-left shadow-[0_0_24px_rgba(251,191,36,0.28)] transition hover:scale-[1.01]"
+          className="relative flex w-full animate-pulse cursor-pointer flex-col gap-2 overflow-hidden rounded-lg border border-amber-400/80 bg-gradient-to-r from-amber-500/20 via-fuchsia-500/20 to-cyan-500/20 px-3.5 py-2.5 text-left shadow-[0_0_24px_rgba(251,191,36,0.28)] transition hover:scale-[1.01]"
         >
-          <div className="flex items-center gap-2">
-            <Radio className="h-4 w-4 shrink-0 text-amber-300" />
-            <div>
-              <p className="text-xs font-extrabold tracking-wide text-amber-200 uppercase">
-                {activeEvent.label}
-              </p>
-              <p className="text-[11px] text-amber-100/80">
-                Clique agora para capturar antes que o sinal expire!
-              </p>
+          <div className="flex w-full items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Radio className="h-4 w-4 shrink-0 text-amber-300" />
+              <div>
+                <p className="text-xs font-extrabold tracking-wide text-amber-200 uppercase">
+                  {activeEvent.label}
+                </p>
+                <p className="text-[11px] text-amber-100/80">
+                  Clique para capturar ({(eventRemainingMs / 1000).toFixed(1)}s restantes)
+                </p>
+              </div>
             </div>
+            <span className="shrink-0 rounded bg-amber-400 px-2 py-1 text-[10px] font-black text-slate-950 uppercase">
+              CAPTURAR
+            </span>
           </div>
-          <span className="shrink-0 rounded bg-amber-400 px-2 py-1 text-[10px] font-black text-slate-950 uppercase">
-            CAPTURAR
-          </span>
+          <div className="h-1 w-full overflow-hidden rounded-full bg-slate-950/60">
+            <div
+              className="h-full rounded-full bg-amber-300 transition-[width] duration-100 ease-linear"
+              style={{ width: `${eventRemainingPct}%` }}
+            />
+          </div>
         </button>
       )}
 
@@ -222,7 +252,7 @@ export function ClickerCore({
           onPointerUp={onStopHoldClick}
           onPointerLeave={onStopHoldClick}
           onPointerCancel={onStopHoldClick}
-          className={`group relative flex h-56 w-56 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-full border-2 transition-all duration-100 active:scale-95 ${
+          className={`group relative flex h-56 w-56 cursor-pointer touch-manipulation select-none flex-col items-center justify-center overflow-hidden rounded-full border-2 transition-all duration-100 active:scale-95 ${
             isBoosted
               ? "border-amber-400 bg-gradient-to-b from-amber-950/80 via-slate-950 to-fuchsia-950/70 shadow-[0_0_52px_rgba(251,191,36,0.35),inset_0_0_28px_rgba(217,70,239,0.22)]"
               : "border-emerald-400/70 bg-gradient-to-b from-emerald-950/90 via-slate-950 to-cyan-950/80 shadow-[0_0_40px_rgba(0,255,157,0.22),inset_0_0_24px_rgba(0,229,255,0.16)] hover:border-cyan-300 hover:shadow-[0_0_52px_rgba(0,229,255,0.32)]"

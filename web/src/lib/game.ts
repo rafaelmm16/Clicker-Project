@@ -320,16 +320,6 @@ export function createInitialUpgrades(freeAutoClicker = false): UpgradeItem[] {
       clicksPerSecond: 1,
     },
     {
-      id: "macro_script",
-      nome: "Macro de Clique",
-      descricao: "Executa +1 clique extra a cada clique manual.",
-      quantidade: 0,
-      precoBase: 250,
-      preco: 250,
-      multiplicador: 0,
-      extraClicksPerManual: 1,
-    },
-    {
       id: "cd",
       nome: "CD",
       descricao: "Disco óptico clássico de 700 MB.",
@@ -348,6 +338,16 @@ export function createInitialUpgrades(freeAutoClicker = false): UpgradeItem[] {
       multiplicador: 0.5,
     },
     {
+      id: "macro_script",
+      nome: "Macro de Clique",
+      descricao: "Executa +1 clique extra a cada clique manual.",
+      quantidade: 0,
+      precoBase: 250,
+      preco: 250,
+      multiplicador: 0,
+      extraClicksPerManual: 1,
+    },
+    {
       id: "pendrive",
       nome: "Pendrive",
       descricao: "Memória flash portátil de alta resposta.",
@@ -355,6 +355,15 @@ export function createInitialUpgrades(freeAutoClicker = false): UpgradeItem[] {
       precoBase: 500,
       preco: 500,
       multiplicador: 1.0,
+    },
+    {
+      id: "hd",
+      nome: "HD",
+      descricao: "Disco rígido mecânico com cache dedicado.",
+      quantidade: 0,
+      precoBase: 1024,
+      preco: 1024,
+      multiplicador: 2.048,
     },
     {
       id: "turbo_bus",
@@ -365,15 +374,6 @@ export function createInitialUpgrades(freeAutoClicker = false): UpgradeItem[] {
       preco: 1500,
       multiplicador: 0,
       speedBonus: 0.15,
-    },
-    {
-      id: "hd",
-      nome: "HD",
-      descricao: "Disco rígido mecânico com cache dedicado.",
-      quantidade: 0,
-      precoBase: 1024,
-      preco: 1024,
-      multiplicador: 2.048,
     },
     {
       id: "ram",
@@ -726,30 +726,40 @@ export function evaluateAchievements(state: GameState): {
   };
 }
 
+const NUMBER_SUFFIXES: ReadonlyArray<{ threshold: number; suffix: string }> = [
+  { threshold: 1e30, suffix: "No" },
+  { threshold: 1e27, suffix: "Oc" },
+  { threshold: 1e24, suffix: "Sp" },
+  { threshold: 1e21, suffix: "Sx" },
+  { threshold: 1e18, suffix: "Qi" },
+  { threshold: 1e15, suffix: "Qa" },
+  { threshold: 1e12, suffix: "T" },
+  { threshold: 1e9, suffix: "B" },
+  { threshold: 1e6, suffix: "M" },
+];
+
 export function formatNumber(value: number, decimals = 2): string {
   if (!Number.isFinite(value)) return "0";
-  if (value >= 1_000_000_000_000) {
-    return `${(value / 1_000_000_000_000).toLocaleString("pt-BR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}T`;
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+
+  if (abs >= 1e33) {
+    return `${sign}${abs.toExponential(2)}`;
   }
-  if (value >= 1_000_000_000) {
-    return `${(value / 1_000_000_000).toLocaleString("pt-BR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}B`;
+
+  for (const { threshold, suffix } of NUMBER_SUFFIXES) {
+    if (abs >= threshold) {
+      return `${sign}${(abs / threshold).toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}${suffix}`;
+    }
   }
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toLocaleString("pt-BR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}M`;
-  }
-  return value.toLocaleString("pt-BR", {
+
+  return `${sign}${abs.toLocaleString("pt-BR", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
-  });
+  })}`;
 }
 
 export function formatDuration(seconds: number): string {
@@ -785,40 +795,229 @@ interface PersistedSave {
   empCount?: number;
 }
 
+const SAVE_EXPORT_PREFIX = "CLKR2:";
+
+function buildPersistedSave(state: GameState): PersistedSave {
+  return {
+    version: 2,
+    lastSavedAt: Date.now(),
+    nome: state.nome,
+    bits: state.bits,
+    contAsc: state.contAsc,
+    nextAscBits: state.nextAscBits,
+    prestigeLevel: state.prestigeLevel,
+    prestigeCurrency: state.prestigeCurrency,
+    ascensionCount: state.ascensionCount,
+    totalClicks: state.totalClicks,
+    totalBitsEarned: state.totalBitsEarned,
+    upgrades: state.upgrades.map((u) => ({
+      id: u.id,
+      quantidade: u.quantidade,
+      preco: u.preco,
+    })),
+    prestigeSkills: state.prestigeSkills,
+    achievements: state.achievements,
+    soundEnabled: state.soundEnabled,
+    critCount: state.critCount,
+    overclockCount: state.overclockCount,
+    glitchesCaught: state.glitchesCaught,
+    maxCombo: state.maxCombo,
+    empCount: state.empCount,
+  };
+}
+
+function hydratePersistedSave(parsed: Partial<PersistedSave>): GameState | null {
+  if (parsed.version !== 2) return null;
+
+  const base = createInitialState(
+    typeof parsed.nome === "string" && parsed.nome.trim()
+      ? parsed.nome.trim().slice(0, 32)
+      : "CYBER-PC"
+  );
+
+  const savedUpgradesMap = new Map(
+    Array.isArray(parsed.upgrades)
+      ? parsed.upgrades.map((u) => [u.id, u])
+      : []
+  );
+
+  const mergedUpgrades = base.upgrades.map((item) => {
+    const saved = savedUpgradesMap.get(item.id);
+    if (!saved) return item;
+    const qty =
+      typeof saved.quantidade === "number" &&
+      Number.isFinite(saved.quantidade) &&
+      saved.quantidade >= 0
+        ? Math.floor(saved.quantidade)
+        : 0;
+    const price =
+      typeof saved.preco === "number" &&
+      Number.isFinite(saved.preco) &&
+      saved.preco >= item.precoBase
+        ? saved.preco
+        : item.precoBase * Math.pow(PRICE_GROWTH_RATE, qty);
+    return {
+      ...item,
+      quantidade: qty,
+      preco: price,
+    };
+  });
+
+  const validAchIds = new Set(ACHIEVEMENT_DEFS.map((a) => a.id));
+  const achievements = Array.isArray(parsed.achievements)
+    ? Array.from(
+        new Set(
+          parsed.achievements.filter((id): id is AchievementId =>
+            validAchIds.has(id)
+          )
+        )
+      )
+    : [];
+
+  const validSkillIds = new Set(PRESTIGE_SKILLS.map((s) => s.id));
+  const prestigeSkills = Array.isArray(parsed.prestigeSkills)
+    ? Array.from(
+        new Set(
+          parsed.prestigeSkills.filter((id): id is PrestigeSkillId =>
+            validSkillIds.has(id)
+          )
+        )
+      )
+    : [];
+
+  const safeNonNegInt = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+
+  const safeNonNegNum = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
+
+  const prestigeLevel = safeNonNegInt(parsed.prestigeLevel);
+
+  // Compatibilidade com saves antigos que não tinham prestigeCurrency
+  const prestigeCurrency =
+    typeof parsed.prestigeCurrency === "number" &&
+    Number.isFinite(parsed.prestigeCurrency) &&
+    parsed.prestigeCurrency >= 0
+      ? Math.floor(parsed.prestigeCurrency)
+      : prestigeLevel;
+
+  return {
+    nome: base.nome,
+    bits: safeNonNegNum(parsed.bits),
+    contAsc: safeNonNegInt(parsed.contAsc),
+    nextAscBits:
+      typeof parsed.nextAscBits === "number" &&
+      Number.isFinite(parsed.nextAscBits) &&
+      parsed.nextAscBits > 0
+        ? parsed.nextAscBits
+        : INITIAL_ASCENSION_BITS,
+    prestigeLevel,
+    prestigeCurrency,
+    ascensionCount: safeNonNegInt(parsed.ascensionCount),
+    totalClicks: safeNonNegInt(parsed.totalClicks),
+    totalBitsEarned: safeNonNegNum(parsed.totalBitsEarned),
+    upgrades: mergedUpgrades,
+    prestigeSkills,
+    achievements,
+    soundEnabled:
+      typeof parsed.soundEnabled === "boolean" ? parsed.soundEnabled : true,
+    critCount: safeNonNegInt(parsed.critCount),
+    overclockCount: safeNonNegInt(parsed.overclockCount),
+    glitchesCaught: safeNonNegInt(parsed.glitchesCaught),
+    maxCombo: safeNonNegInt(parsed.maxCombo),
+    empCount: safeNonNegInt(parsed.empCount),
+  };
+}
+
+export function exportSaveCode(state: GameState): string {
+  const json = JSON.stringify(buildPersistedSave(state));
+  const bytes = new TextEncoder().encode(json);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return `${SAVE_EXPORT_PREFIX}${btoa(binary)}`;
+}
+
+export function importSaveCode(rawInput: string): GameState | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  try {
+    let jsonStr = trimmed;
+    if (trimmed.startsWith(SAVE_EXPORT_PREFIX)) {
+      const b64 = trimmed.slice(SAVE_EXPORT_PREFIX.length);
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      jsonStr = new TextDecoder().decode(bytes);
+    }
+
+    const parsed = JSON.parse(jsonStr) as Partial<PersistedSave>;
+    const hydrated = hydratePersistedSave(parsed);
+    if (!hydrated) return null;
+
+    const { nextAchievements } = evaluateAchievements(hydrated);
+    return { ...hydrated, achievements: nextAchievements };
+  } catch {
+    return null;
+  }
+}
+
 export function saveGameState(state: GameState): boolean {
   if (typeof window === "undefined") return false;
   try {
-    const payload: PersistedSave = {
-      version: 2,
-      lastSavedAt: Date.now(),
-      nome: state.nome,
-      bits: state.bits,
-      contAsc: state.contAsc,
-      nextAscBits: state.nextAscBits,
-      prestigeLevel: state.prestigeLevel,
-      prestigeCurrency: state.prestigeCurrency,
-      ascensionCount: state.ascensionCount,
-      totalClicks: state.totalClicks,
-      totalBitsEarned: state.totalBitsEarned,
-      upgrades: state.upgrades.map((u) => ({
-        id: u.id,
-        quantidade: u.quantidade,
-        preco: u.preco,
-      })),
-      prestigeSkills: state.prestigeSkills,
-      achievements: state.achievements,
-      soundEnabled: state.soundEnabled,
-      critCount: state.critCount,
-      overclockCount: state.overclockCount,
-      glitchesCaught: state.glitchesCaught,
-      maxCombo: state.maxCombo,
-      empCount: state.empCount,
-    };
+    const payload = buildPersistedSave(state);
     window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
     return true;
   } catch {
     return false;
   }
+}
+
+export function applyOfflineProgress(
+  loadedState: GameState,
+  lastSavedAt: number | undefined,
+  nowMs = Date.now()
+): { state: GameState; offlineReport: OfflineReport | null } {
+  if (typeof lastSavedAt !== "number" || !Number.isFinite(lastSavedAt) || lastSavedAt <= 0) {
+    return { state: loadedState, offlineReport: null };
+  }
+
+  const rawElapsed = (nowMs - lastSavedAt) / 1000;
+  const elapsedSec = Math.min(MAX_OFFLINE_SECONDS, Math.floor(rawElapsed));
+  const bps = getBitsPerSecond(loadedState);
+
+  if (elapsedSec < 10 || bps <= 0) {
+    return { state: loadedState, offlineReport: null };
+  }
+
+  const efficiency = hasPrestigeSkill(loadedState, "offline_boost") ? 1.0 : 0.5;
+  const bitsEarned = elapsedSec * bps * efficiency;
+  const nextBits = loadedState.bits + bitsEarned;
+  let nextContAsc = loadedState.contAsc;
+  let nextThreshold = loadedState.nextAscBits;
+
+  while (nextBits >= nextThreshold) {
+    nextContAsc++;
+    nextThreshold *= ASCENSION_GROWTH_RATE;
+  }
+
+  const updated: GameState = {
+    ...loadedState,
+    bits: nextBits,
+    contAsc: nextContAsc,
+    nextAscBits: nextThreshold,
+    totalBitsEarned: loadedState.totalBitsEarned + bitsEarned,
+  };
+
+  const { nextAchievements } = evaluateAchievements(updated);
+  return {
+    state: { ...updated, achievements: nextAchievements },
+    offlineReport: { elapsedSec, bitsEarned, efficiency },
+  };
 }
 
 export function loadGameStateWithOffline(): {
@@ -831,151 +1030,10 @@ export function loadGameStateWithOffline(): {
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as Partial<PersistedSave>;
-    if (parsed.version !== 2) return null;
+    const hydrated = hydratePersistedSave(parsed);
+    if (!hydrated) return null;
 
-    const base = createInitialState(
-      typeof parsed.nome === "string" && parsed.nome.trim()
-        ? parsed.nome.trim().slice(0, 32)
-        : "CYBER-PC"
-    );
-
-    const savedUpgradesMap = new Map(
-      Array.isArray(parsed.upgrades)
-        ? parsed.upgrades.map((u) => [u.id, u])
-        : []
-    );
-
-    const mergedUpgrades = base.upgrades.map((item) => {
-      const saved = savedUpgradesMap.get(item.id);
-      if (!saved) return item;
-      const qty =
-        typeof saved.quantidade === "number" && saved.quantidade >= 0
-          ? Math.floor(saved.quantidade)
-          : 0;
-      const price =
-        typeof saved.preco === "number" && saved.preco >= item.precoBase
-          ? saved.preco
-          : item.precoBase * Math.pow(PRICE_GROWTH_RATE, qty);
-      return {
-        ...item,
-        quantidade: qty,
-        preco: price,
-      };
-    });
-
-    const validAchIds = new Set(ACHIEVEMENT_DEFS.map((a) => a.id));
-    const achievements = Array.isArray(parsed.achievements)
-      ? parsed.achievements.filter((id): id is AchievementId =>
-          validAchIds.has(id)
-        )
-      : [];
-
-    const validSkillIds = new Set(PRESTIGE_SKILLS.map((s) => s.id));
-    const prestigeSkills = Array.isArray(parsed.prestigeSkills)
-      ? parsed.prestigeSkills.filter((id): id is PrestigeSkillId =>
-          validSkillIds.has(id)
-        )
-      : [];
-
-    const prestigeLevel =
-      typeof parsed.prestigeLevel === "number" && parsed.prestigeLevel >= 0
-        ? Math.floor(parsed.prestigeLevel)
-        : 0;
-
-    // Compatibilidade com saves antigos que não tinham prestigeCurrency
-    const prestigeCurrency =
-      typeof parsed.prestigeCurrency === "number" && parsed.prestigeCurrency >= 0
-        ? Math.floor(parsed.prestigeCurrency)
-        : prestigeLevel;
-
-    let loadedState: GameState = {
-      nome: base.nome,
-      bits: typeof parsed.bits === "number" && parsed.bits >= 0 ? parsed.bits : 0,
-      contAsc:
-        typeof parsed.contAsc === "number" && parsed.contAsc >= 0
-          ? Math.floor(parsed.contAsc)
-          : 0,
-      nextAscBits:
-        typeof parsed.nextAscBits === "number" && parsed.nextAscBits > 0
-          ? parsed.nextAscBits
-          : INITIAL_ASCENSION_BITS,
-      prestigeLevel,
-      prestigeCurrency,
-      ascensionCount:
-        typeof parsed.ascensionCount === "number" && parsed.ascensionCount >= 0
-          ? Math.floor(parsed.ascensionCount)
-          : 0,
-      totalClicks:
-        typeof parsed.totalClicks === "number" && parsed.totalClicks >= 0
-          ? Math.floor(parsed.totalClicks)
-          : 0,
-      totalBitsEarned:
-        typeof parsed.totalBitsEarned === "number" && parsed.totalBitsEarned >= 0
-          ? parsed.totalBitsEarned
-          : 0,
-      upgrades: mergedUpgrades,
-      prestigeSkills,
-      achievements,
-      soundEnabled:
-        typeof parsed.soundEnabled === "boolean" ? parsed.soundEnabled : true,
-      critCount:
-        typeof parsed.critCount === "number" && parsed.critCount >= 0
-          ? Math.floor(parsed.critCount)
-          : 0,
-      overclockCount:
-        typeof parsed.overclockCount === "number" && parsed.overclockCount >= 0
-          ? Math.floor(parsed.overclockCount)
-          : 0,
-      glitchesCaught:
-        typeof parsed.glitchesCaught === "number" && parsed.glitchesCaught >= 0
-          ? Math.floor(parsed.glitchesCaught)
-          : 0,
-      maxCombo:
-        typeof parsed.maxCombo === "number" && parsed.maxCombo >= 0
-          ? Math.floor(parsed.maxCombo)
-          : 0,
-      empCount:
-        typeof parsed.empCount === "number" && parsed.empCount >= 0
-          ? Math.floor(parsed.empCount)
-          : 0,
-    };
-
-    // Calcula produção offline se ficou fora >= 10s com Auto-Clicker ativo
-    let offlineReport: OfflineReport | null = null;
-    if (typeof parsed.lastSavedAt === "number" && parsed.lastSavedAt > 0) {
-      const rawElapsed = (Date.now() - parsed.lastSavedAt) / 1000;
-      const elapsedSec = Math.min(MAX_OFFLINE_SECONDS, Math.floor(rawElapsed));
-      const bps = getBitsPerSecond(loadedState);
-
-      if (elapsedSec >= 10 && bps > 0) {
-        const efficiency = hasPrestigeSkill(loadedState, "offline_boost")
-          ? 1.0
-          : 0.5;
-        const bitsEarned = elapsedSec * bps * efficiency;
-        const nextBits = loadedState.bits + bitsEarned;
-        let nextContAsc = loadedState.contAsc;
-        let nextThreshold = loadedState.nextAscBits;
-
-        while (nextBits >= nextThreshold) {
-          nextContAsc++;
-          nextThreshold *= ASCENSION_GROWTH_RATE;
-        }
-
-        loadedState = {
-          ...loadedState,
-          bits: nextBits,
-          contAsc: nextContAsc,
-          nextAscBits: nextThreshold,
-          totalBitsEarned: loadedState.totalBitsEarned + bitsEarned,
-        };
-
-        const { nextAchievements } = evaluateAchievements(loadedState);
-        loadedState = { ...loadedState, achievements: nextAchievements };
-        offlineReport = { elapsedSec, bitsEarned, efficiency };
-      }
-    }
-
-    return { state: loadedState, offlineReport };
+    return applyOfflineProgress(hydrated, parsed.lastSavedAt);
   } catch {
     return null;
   }

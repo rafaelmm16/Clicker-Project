@@ -5,7 +5,6 @@ import {
   ACHIEVEMENT_DEFS,
   formatNumber,
   GameState,
-  getAutoClicksPerSecond,
   getBitsPerClick,
   getBitsPerSecond,
   getEffectiveAutoClicksPerSecond,
@@ -64,7 +63,7 @@ export function AchievementsStatsPanel({ state }: AchievementsStatsPanelProps) {
           <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3">
             <p className="text-[11px] text-slate-400 uppercase">Auto-Clicker</p>
             <p className="mt-1 text-lg font-bold text-amber-300">
-              {autoClicksPerSec}/s{" "}
+              {formatNumber(autoClicksPerSec, 1)}/s{" "}
               <span className="text-xs font-normal text-slate-400">
                 ({formatNumber(bitsPerSec, 2)}/s)
               </span>

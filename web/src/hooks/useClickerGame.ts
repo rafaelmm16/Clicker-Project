@@ -14,6 +14,7 @@ import {
   createInitialState,
   createInitialUpgrades,
   evaluateAchievements,
+  exportSaveCode,
   formatNumber,
   GameState,
   getAutoCritChance,
@@ -29,6 +30,7 @@ import {
   getPrestigeMultiplier,
   getShopDiscountMultiplier,
   hasPrestigeSkill,
+  importSaveCode,
   loadGameStateWithOffline,
   OfflineReport,
   PRESTIGE_SKILLS,
@@ -66,6 +68,7 @@ export interface CyberEvent {
   kind: "frenzy" | "jackpot";
   label: string;
   expiresAt: number;
+  durationMs: number;
 }
 
 interface StoreData {
@@ -80,6 +83,28 @@ const SERVER_SNAPSHOT: StoreData = {
 
 let clientSnapshot: StoreData | null = null;
 const storeListeners = new Set<() => void>();
+let hasPendingSave = false;
+let pendingSaveTimer: number | null = null;
+const AUTO_SAVE_DEBOUNCE_MS = 3000;
+
+function flushPendingSave(): void {
+  if (pendingSaveTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(pendingSaveTimer);
+    pendingSaveTimer = null;
+  }
+  if (!hasPendingSave || clientSnapshot === null) return;
+  hasPendingSave = false;
+  saveGameState(clientSnapshot.game);
+}
+
+function scheduleDeferredSave(): void {
+  hasPendingSave = true;
+  if (typeof window === "undefined" || pendingSaveTimer !== null) return;
+  pendingSaveTimer = window.setTimeout(() => {
+    pendingSaveTimer = null;
+    flushPendingSave();
+  }, AUTO_SAVE_DEBOUNCE_MS);
+}
 
 function getServerSnapshot(): StoreData {
   return SERVER_SNAPSHOT;
@@ -119,11 +144,27 @@ function emitStore(): void {
   }
 }
 
-function commitGameState(next: GameState, persist = true): void {
+function commitGameState(
+  next: GameState,
+  persist: "deferred" | "immediate" | "none" = "deferred"
+): void {
   const current = getClientSnapshot();
   clientSnapshot = { ...current, game: next };
-  if (persist) {
+  if (persist === "immediate") {
+    if (pendingSaveTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(pendingSaveTimer);
+      pendingSaveTimer = null;
+    }
+    hasPendingSave = false;
     saveGameState(next);
+  } else if (persist === "deferred") {
+    scheduleDeferredSave();
+  } else {
+    if (pendingSaveTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(pendingSaveTimer);
+      pendingSaveTimer = null;
+    }
+    hasPendingSave = false;
   }
   emitStore();
 }
@@ -166,7 +207,25 @@ export function useClickerGame() {
   const empSurgeRef = useRef(0);
   const autoClickAccRef = useRef(0);
   const holdTimerRef = useRef<number | null>(null);
+  const heldKeyRef = useRef<string | null>(null);
   const nextIdRef = useRef(1);
+
+  // Garante persistência ao fechar ou ocultar a aba
+  useEffect(() => {
+    const onBeforeUnload = () => flushPendingSave();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushPendingSave();
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      flushPendingSave();
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
 
   const comboConfig = getComboConfig(state);
   const comboMultiplier = getComboMultiplier(comboCount, comboConfig.maxMultiplier);
@@ -302,7 +361,7 @@ export function useClickerGame() {
       };
 
       const { nextAchievements, newlyUnlocked } = evaluateAchievements(draft);
-      commitGameState({ ...draft, achievements: nextAchievements });
+      commitGameState({ ...draft, achievements: nextAchievements }, "deferred");
 
       setLastBitChar(Math.random() > 0.5 ? "1" : "0");
 
@@ -477,20 +536,22 @@ export function useClickerGame() {
       const delayMs = (35 + Math.random() * 20) * 1000;
       spawnTimeout = window.setTimeout(() => {
         const isFrenzy = Math.random() > 0.45;
+        const durationMs = 12_000;
         const ev: CyberEvent = {
           id: nextIdRef.current++,
           kind: isFrenzy ? "frenzy" : "jackpot",
           label: isFrenzy
             ? "GLITCH DETECTADO: Frenesi 5x (15s)"
             : "PACOTE CRIPTOGRAFADO: Chuva de Bits!",
-          expiresAt: Date.now() + 12_000,
+          expiresAt: Date.now() + durationMs,
+          durationMs,
         };
         setActiveEvent(ev);
 
         expireTimeout = window.setTimeout(() => {
           setActiveEvent((curr) => (curr && curr.id === ev.id ? null : curr));
           scheduleNext();
-        }, 12_000);
+        }, durationMs);
       }, delayMs);
     };
 
@@ -545,15 +606,18 @@ export function useClickerGame() {
     };
 
     const { nextAchievements, newlyUnlocked } = evaluateAchievements(draft);
-    commitGameState({ ...draft, achievements: nextAchievements });
+    commitGameState({ ...draft, achievements: nextAchievements }, "immediate");
 
     for (const ach of newlyUnlocked) {
       pushToast(`CONQUISTA: ${ach.titulo}`, ach.descricao, "achievement");
     }
   }, [activeEvent, getCurrentTempMultiplier, pushToast]);
 
-  // Atalhos de teclado: 0, 1 ou Espaço clicam (quando fora de inputs)
+  // Atalhos de teclado: 0, 1 ou Espaço clicam (e segurar usa o mesmo ritmo de Disparo Contínuo)
   useEffect(() => {
+    const isClickKey = (e: KeyboardEvent) =>
+      e.key === "0" || e.key === "1" || e.code === "Space";
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -564,17 +628,41 @@ export function useClickerGame() {
       ) {
         return;
       }
-      if (e.key === "0" || e.key === "1" || e.code === "Space") {
+      if (isClickKey(e)) {
         e.preventDefault();
+        if (e.repeat) return;
+        heldKeyRef.current = e.code;
         handleClick();
+        startHoldClick();
       } else if (e.key === "e" || e.key === "E") {
         e.preventDefault();
-        triggerEmp();
+        if (!e.repeat) {
+          triggerEmp();
+        }
       }
     };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (heldKeyRef.current && e.code === heldKeyRef.current) {
+        heldKeyRef.current = null;
+        stopHoldClick();
+      }
+    };
+
+    const onBlur = () => {
+      heldKeyRef.current = null;
+      stopHoldClick();
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleClick, triggerEmp]);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [handleClick, startHoldClick, stopHoldClick, triggerEmp]);
 
   const buyUpgrade = useCallback(
     (id: UpgradeId, mode: BuyMode = "1") => {
@@ -610,7 +698,7 @@ export function useClickerGame() {
       };
 
       const { nextAchievements, newlyUnlocked } = evaluateAchievements(draft);
-      commitGameState({ ...draft, achievements: nextAchievements });
+      commitGameState({ ...draft, achievements: nextAchievements }, "immediate");
 
       if (prev.soundEnabled) {
         playBuySound();
@@ -648,7 +736,7 @@ export function useClickerGame() {
       };
 
       const { nextAchievements, newlyUnlocked } = evaluateAchievements(draft);
-      commitGameState({ ...draft, achievements: nextAchievements });
+      commitGameState({ ...draft, achievements: nextAchievements }, "immediate");
 
       if (prev.soundEnabled) {
         playBuySound();
@@ -680,8 +768,10 @@ export function useClickerGame() {
       upgrades: createInitialUpgrades(hasFreeAuto),
     };
 
+    autoClickAccRef.current = 0;
+
     const { nextAchievements, newlyUnlocked } = evaluateAchievements(draft);
-    commitGameState({ ...draft, achievements: nextAchievements });
+    commitGameState({ ...draft, achievements: nextAchievements }, "immediate");
 
     if (prev.soundEnabled) {
       playAscendSound();
@@ -701,7 +791,7 @@ export function useClickerGame() {
     (newName: string) => {
       const cleaned = newName.trim().slice(0, 32);
       if (!cleaned) return;
-      commitGameState({ ...getClientSnapshot().game, nome: cleaned });
+      commitGameState({ ...getClientSnapshot().game, nome: cleaned }, "immediate");
       pushToast("SISTEMA RENOMEADO", `Host atualizado para ${cleaned}.`, "info");
     },
     [pushToast]
@@ -709,24 +799,25 @@ export function useClickerGame() {
 
   const toggleSound = useCallback(() => {
     const prev = getClientSnapshot().game;
-    commitGameState({ ...prev, soundEnabled: !prev.soundEnabled });
+    commitGameState({ ...prev, soundEnabled: !prev.soundEnabled }, "immediate");
   }, []);
 
   const manualSave = useCallback(() => {
+    hasPendingSave = false;
     const ok = saveGameState(getClientSnapshot().game);
     if (ok) {
       pushToast("JOGO SALVO", "Progresso gravado no navegador.", "info");
     }
   }, [pushToast]);
 
-  const resetSave = useCallback(() => {
-    clearGameState();
+  const resetTemporaryEffects = useCallback(() => {
     overclockSecRef.current = 0;
     frenzySecRef.current = 0;
     overclockChargeRef.current = 0;
     comboCountRef.current = 0;
     empCooldownRef.current = 0;
     empSurgeRef.current = 0;
+    autoClickAccRef.current = 0;
     if (comboTimeoutRef.current !== null) {
       window.clearTimeout(comboTimeoutRef.current);
       comboTimeoutRef.current = null;
@@ -738,10 +829,43 @@ export function useClickerGame() {
     setEmpCooldownLeft(0);
     setEmpSurgeSecondsLeft(0);
     setActiveEvent(null);
-    commitGameState(createInitialState(), false);
+  }, []);
+
+  const exportSave = useCallback(() => {
+    return exportSaveCode(getClientSnapshot().game);
+  }, []);
+
+  const importSave = useCallback(
+    (rawCode: string): boolean => {
+      const imported = importSaveCode(rawCode);
+      if (!imported) {
+        pushToast(
+          "CÓDIGO INVÁLIDO",
+          "Não foi possível importar o save informado.",
+          "info"
+        );
+        return false;
+      }
+      resetTemporaryEffects();
+      clearOfflineReport();
+      commitGameState(imported, "immediate");
+      pushToast(
+        "SAVE IMPORTADO",
+        `Progresso de ${imported.nome} carregado com sucesso.`,
+        "prestige"
+      );
+      return true;
+    },
+    [pushToast, resetTemporaryEffects]
+  );
+
+  const resetSave = useCallback(() => {
+    clearGameState();
+    resetTemporaryEffects();
+    commitGameState(createInitialState(), "none");
     clearOfflineReport();
     pushToast("SAVE RESETADO", "Um novo sistema foi inicializado.", "info");
-  }, [pushToast]);
+  }, [pushToast, resetTemporaryEffects]);
 
   return {
     state,
@@ -770,6 +894,8 @@ export function useClickerGame() {
     renamePc,
     toggleSound,
     manualSave,
+    exportSave,
+    importSave,
     resetSave,
     dismissOfflineReport: clearOfflineReport,
   };

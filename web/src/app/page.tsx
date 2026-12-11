@@ -42,6 +42,8 @@ export default function HomePage() {
     renamePc,
     toggleSound,
     manualSave,
+    exportSave,
+    importSave,
     resetSave,
     dismissOfflineReport,
   } = useClickerGame();
@@ -60,6 +62,8 @@ export default function HomePage() {
         onRename={renamePc}
         onToggleSound={toggleSound}
         onSave={manualSave}
+        onExportSave={exportSave}
+        onImportSave={importSave}
         onReset={resetSave}
       />
 

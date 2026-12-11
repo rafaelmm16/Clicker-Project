@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentType } from "react";
+import { useState, type ComponentType } from "react";
 import {
   Atom,
   Bot,
@@ -62,14 +62,35 @@ interface ShopPanelProps {
   onBuy: (id: UpgradeId, mode: BuyMode) => void;
 }
 
+type ShopFilter = "all" | "click" | "auto" | "boost";
+
+const SHOP_FILTERS: ReadonlyArray<{ id: ShopFilter; label: string }> = [
+  { id: "all", label: "Todos" },
+  { id: "click", label: "Clique" },
+  { id: "auto", label: "Auto" },
+  { id: "boost", label: "Multi / Vel." },
+];
+
 export function ShopPanel({
   state,
   buyMode,
   onChangeBuyMode,
   onBuy,
 }: ShopPanelProps) {
+  const [filter, setFilter] = useState<ShopFilter>("all");
   const discount = getShopDiscountMultiplier(state);
   const hasDiscount = discount < 1;
+
+  const filteredUpgrades = state.upgrades
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => {
+      if (filter === "all") return true;
+      if (filter === "click") return item.multiplicador > 0;
+      if (filter === "auto") return (item.clicksPerSecond ?? 0) > 0;
+      return (
+        (item.extraClicksPerManual ?? 0) > 0 || (item.speedBonus ?? 0) > 0
+      );
+    });
 
   return (
     <div className="space-y-3">
@@ -109,8 +130,26 @@ export function ShopPanel({
         </div>
       </div>
 
+      {/* Filtros de categoria */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {SHOP_FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => setFilter(f.id)}
+            className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-bold uppercase transition ${
+              filter === f.id
+                ? "border-cyan-400/60 bg-cyan-500/15 text-cyan-200"
+                : "border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        {state.upgrades.map((item, idx) => {
+        {filteredUpgrades.map(({ item, idx }) => {
           const { count, totalCost } = getBulkPurchaseInfo(
             item,
             state.bits,
