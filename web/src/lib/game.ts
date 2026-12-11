@@ -1,6 +1,6 @@
 export const PRICE_GROWTH_RATE = 1.15;
-export const INITIAL_ASCENSION_BITS = 100;
-export const ASCENSION_GROWTH_RATE = 2.0;
+export const INITIAL_ASCENSION_BITS = 1_000;
+export const PRESTIGE_CURVE_EXPONENT = 2.5;
 export const PRESTIGE_BONUS_PER_POINT = 0.25;
 export const SAVE_STORAGE_KEY = "clicker-project-save-v2";
 export const MAX_OFFLINE_SECONDS = 8 * 60 * 60; // 8 horas
@@ -152,6 +152,7 @@ export interface GameState {
   glitchesCaught: number;
   maxCombo: number;
   empCount: number;
+  isAscending: boolean;
 }
 
 export const PRESTIGE_TREE_WIDTH = 1400;
@@ -877,6 +878,52 @@ export function createInitialState(nome = "CYBER-PC"): GameState {
     glitchesCaught: 0,
     maxCombo: 0,
     empCount: 0,
+    isAscending: false,
+  };
+}
+
+export function getTotalPrestigeFromBits(totalBitsEarned: number): number {
+  if (!Number.isFinite(totalBitsEarned) || totalBitsEarned < INITIAL_ASCENSION_BITS) {
+    return 0;
+  }
+  return Math.floor(
+    Math.pow(totalBitsEarned / INITIAL_ASCENSION_BITS, 1 / PRESTIGE_CURVE_EXPONENT)
+  );
+}
+
+export function getBitsForPrestigePoint(pointNumber: number): number {
+  if (!Number.isFinite(pointNumber) || pointNumber <= 0) return 0;
+  return Math.ceil(
+    INITIAL_ASCENSION_BITS * Math.pow(pointNumber, PRESTIGE_CURVE_EXPONENT)
+  );
+}
+
+export function computePrestigeProgress(
+  totalBitsEarned: number,
+  prestigeLevel: number
+): {
+  totalEarned: number;
+  pending: number;
+  prevThreshold: number;
+  nextThreshold: number;
+  progressPct: number;
+} {
+  const totalEarned = getTotalPrestigeFromBits(totalBitsEarned);
+  const currentMilestone = Math.max(totalEarned, Math.max(0, prestigeLevel));
+  const pending = Math.max(0, totalEarned - Math.max(0, prestigeLevel));
+  const prevThreshold = getBitsForPrestigePoint(currentMilestone);
+  const nextThreshold = getBitsForPrestigePoint(currentMilestone + 1);
+  const span = nextThreshold - prevThreshold;
+  const progressPct =
+    span > 0
+      ? Math.max(0, Math.min(100, ((totalBitsEarned - prevThreshold) / span) * 100))
+      : 0;
+  return {
+    totalEarned,
+    pending,
+    prevThreshold,
+    nextThreshold,
+    progressPct,
   };
 }
 
@@ -1409,6 +1456,7 @@ interface PersistedSave {
   glitchesCaught?: number;
   maxCombo?: number;
   empCount?: number;
+  isAscending?: boolean;
 }
 
 const SAVE_EXPORT_PREFIX = "CLKR2:";
@@ -1439,6 +1487,7 @@ function buildPersistedSave(state: GameState): PersistedSave {
     glitchesCaught: state.glitchesCaught,
     maxCombo: state.maxCombo,
     empCount: state.empCount,
+    isAscending: state.isAscending,
   };
 }
 
@@ -1517,21 +1566,19 @@ function hydratePersistedSave(parsed: Partial<PersistedSave>): GameState | null 
       ? Math.floor(parsed.prestigeCurrency)
       : prestigeLevel;
 
+  const totalBitsEarned = safeNonNegNum(parsed.totalBitsEarned);
+  const progress = computePrestigeProgress(totalBitsEarned, prestigeLevel);
+
   return {
     nome: base.nome,
     bits: safeNonNegNum(parsed.bits),
-    contAsc: safeNonNegInt(parsed.contAsc),
-    nextAscBits:
-      typeof parsed.nextAscBits === "number" &&
-      Number.isFinite(parsed.nextAscBits) &&
-      parsed.nextAscBits > 0
-        ? parsed.nextAscBits
-        : INITIAL_ASCENSION_BITS,
+    contAsc: progress.pending,
+    nextAscBits: progress.nextThreshold,
     prestigeLevel,
     prestigeCurrency,
     ascensionCount: safeNonNegInt(parsed.ascensionCount),
     totalClicks: safeNonNegInt(parsed.totalClicks),
-    totalBitsEarned: safeNonNegNum(parsed.totalBitsEarned),
+    totalBitsEarned,
     upgrades: mergedUpgrades,
     prestigeSkills,
     achievements,
@@ -1542,6 +1589,7 @@ function hydratePersistedSave(parsed: Partial<PersistedSave>): GameState | null 
     glitchesCaught: safeNonNegInt(parsed.glitchesCaught),
     maxCombo: safeNonNegInt(parsed.maxCombo),
     empCount: safeNonNegInt(parsed.empCount),
+    isAscending: parsed.isAscending === true,
   };
 }
 
@@ -1602,6 +1650,10 @@ export function applyOfflineProgress(
     return { state: loadedState, offlineReport: null };
   }
 
+  if (loadedState.isAscending) {
+    return { state: loadedState, offlineReport: null };
+  }
+
   const { maxSeconds, efficiency } = getOfflineConfig(loadedState);
   const rawElapsed = (nowMs - lastSavedAt) / 1000;
   const elapsedSec = Math.min(maxSeconds, Math.floor(rawElapsed));
@@ -1613,20 +1665,18 @@ export function applyOfflineProgress(
 
   const bitsEarned = elapsedSec * bps * efficiency;
   const nextBits = loadedState.bits + bitsEarned;
-  let nextContAsc = loadedState.contAsc;
-  let nextThreshold = loadedState.nextAscBits;
-
-  while (nextBits >= nextThreshold) {
-    nextContAsc++;
-    nextThreshold *= ASCENSION_GROWTH_RATE;
-  }
+  const nextTotalBits = loadedState.totalBitsEarned + bitsEarned;
+  const progress = computePrestigeProgress(
+    nextTotalBits,
+    loadedState.prestigeLevel
+  );
 
   const updated: GameState = {
     ...loadedState,
     bits: nextBits,
-    contAsc: nextContAsc,
-    nextAscBits: nextThreshold,
-    totalBitsEarned: loadedState.totalBitsEarned + bitsEarned,
+    contAsc: progress.pending,
+    nextAscBits: progress.nextThreshold,
+    totalBitsEarned: nextTotalBits,
   };
 
   const { nextAchievements } = evaluateAchievements(updated);

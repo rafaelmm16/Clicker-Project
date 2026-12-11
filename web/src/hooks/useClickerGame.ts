@@ -8,11 +8,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  ASCENSION_GROWTH_RATE,
   BuyMode,
   canBuyPrestigeSkill,
   clearGameState,
+  computePrestigeProgress,
   createInitialState,
+  createInitialUpgrades,
   createUpgradesForNewRun,
   evaluateAchievements,
   exportSaveCode,
@@ -294,6 +295,7 @@ export function useClickerGame() {
 
       const manual = options?.manual ?? false;
       const prev = getClientSnapshot().game;
+      if (prev.isAscending) return;
 
       // Atualiza Combo em cliques manuais
       let nextMaxCombo = prev.maxCombo;
@@ -369,24 +371,17 @@ export function useClickerGame() {
         getBitsPerClick(prev, effectiveTempMult) * autoMult + synergyBonus;
       const gain = perClickGain * clickCount * critMult;
       const nextBits = prev.bits + gain;
-
-      let nextContAsc = prev.contAsc;
-      let nextThreshold = prev.nextAscBits;
-      let prestigeGained = 0;
-
-      while (nextBits >= nextThreshold) {
-        nextContAsc++;
-        prestigeGained++;
-        nextThreshold *= ASCENSION_GROWTH_RATE;
-      }
+      const nextTotalBits = prev.totalBitsEarned + gain;
+      const progress = computePrestigeProgress(nextTotalBits, prev.prestigeLevel);
+      const prestigeGained = Math.max(0, progress.pending - prev.contAsc);
 
       const draft: GameState = {
         ...prev,
         bits: nextBits,
-        contAsc: nextContAsc,
-        nextAscBits: nextThreshold,
+        contAsc: progress.pending,
+        nextAscBits: progress.nextThreshold,
         totalClicks: prev.totalClicks + clickCount,
-        totalBitsEarned: prev.totalBitsEarned + gain,
+        totalBitsEarned: nextTotalBits,
         critCount: prev.critCount + (isCrit ? 1 : 0),
         overclockCount: prev.overclockCount + (triggeredOverclock ? 1 : 0),
         maxCombo: nextMaxCombo,
@@ -482,6 +477,7 @@ export function useClickerGame() {
   const triggerEmp = useCallback(() => {
     if (empCooldownRef.current > 0) return;
     const prev = getClientSnapshot().game;
+    if (prev.isAscending) return;
     const cfg = getEmpConfig(prev);
 
     empCooldownRef.current = cfg.cooldownSec;
@@ -519,6 +515,7 @@ export function useClickerGame() {
   useEffect(() => {
     const fastTimer = window.setInterval(() => {
       const currentGame = getClientSnapshot().game;
+      if (currentGame.isAscending) return;
       const effectiveCps = getEffectiveAutoClicksPerSecond(
         currentGame.upgrades,
         currentGame.prestigeSkills
@@ -581,7 +578,12 @@ export function useClickerGame() {
           Math.random() * (evCfg.maxDelaySec - evCfg.minDelaySec)) *
         1000;
       spawnTimeout = window.setTimeout(() => {
-        const liveCfg = getEventConfig(getClientSnapshot().game);
+        const current = getClientSnapshot().game;
+        if (current.isAscending) {
+          scheduleNext();
+          return;
+        }
+        const liveCfg = getEventConfig(current);
         const isFrenzy = Math.random() > 0.45;
         const durationMs = liveCfg.visibleMs;
         const ev: CyberEvent = {
@@ -645,19 +647,15 @@ export function useClickerGame() {
       );
     }
 
-    let nextContAsc = prev.contAsc;
-    let nextThreshold = prev.nextAscBits;
-    while (nextBits >= nextThreshold) {
-      nextContAsc++;
-      nextThreshold *= ASCENSION_GROWTH_RATE;
-    }
+    const nextTotalBits = prev.totalBitsEarned + bonusBits;
+    const progress = computePrestigeProgress(nextTotalBits, prev.prestigeLevel);
 
     const draft: GameState = {
       ...prev,
       bits: nextBits,
-      contAsc: nextContAsc,
-      nextAscBits: nextThreshold,
-      totalBitsEarned: prev.totalBitsEarned + bonusBits,
+      contAsc: progress.pending,
+      nextAscBits: progress.nextThreshold,
+      totalBitsEarned: nextTotalBits,
       glitchesCaught: prev.glitchesCaught + 1,
     };
 
@@ -675,6 +673,7 @@ export function useClickerGame() {
       e.key === "0" || e.key === "1" || e.code === "Space";
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (getClientSnapshot().game.isAscending) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -770,43 +769,16 @@ export function useClickerGame() {
   const buyPrestigeSkill = useCallback(
     (skillId: PrestigeSkillId) => {
       const prev = getClientSnapshot().game;
+      if (!prev.isAscending) return;
       if (!canBuyPrestigeSkill(prev, skillId)) return;
 
       const def = getPrestigeSkillDef(skillId);
       if (!def) return;
 
-      let nextUpgrades = prev.upgrades;
-      if (skillId === "start_auto") {
-        nextUpgrades = prev.upgrades.map((u) =>
-          u.id === "autoclicker" && u.quantidade === 0
-            ? { ...u, quantidade: 1, preco: u.preco * PRICE_GROWTH_RATE }
-            : u
-        );
-      } else if (skillId === "self_replicator") {
-        nextUpgrades = prev.upgrades.map((u) => {
-          if (u.id === "autoclicker" && u.quantidade < 5) {
-            return {
-              ...u,
-              quantidade: 5,
-              preco: u.precoBase * Math.pow(PRICE_GROWTH_RATE, 5),
-            };
-          }
-          if (u.id === "turbo_bus" && u.quantidade < 1) {
-            return {
-              ...u,
-              quantidade: 1,
-              preco: u.precoBase * PRICE_GROWTH_RATE,
-            };
-          }
-          return u;
-        });
-      }
-
       const draft: GameState = {
         ...prev,
         prestigeCurrency: prev.prestigeCurrency - def.custo,
         prestigeSkills: [...prev.prestigeSkills, skillId],
-        upgrades: nextUpgrades,
       };
 
       const { nextAchievements, newlyUnlocked } = evaluateAchievements(draft);
@@ -825,6 +797,7 @@ export function useClickerGame() {
 
   const respecPrestigeTree = useCallback(() => {
     const prev = getClientSnapshot().game;
+    if (!prev.isAscending) return;
     const spent = getSpentPrestigePoints(prev);
     if (spent <= 0 && prev.prestigeSkills.length === 0) return;
 
@@ -844,31 +817,55 @@ export function useClickerGame() {
     );
   }, [pushToast]);
 
-  const ascend = useCallback(() => {
+  const resetTemporaryEffects = useCallback(() => {
+    overclockSecRef.current = 0;
+    frenzySecRef.current = 0;
+    overclockChargeRef.current = 0;
+    comboCountRef.current = 0;
+    empCooldownRef.current = 0;
+    empSurgeRef.current = 0;
+    autoClickAccRef.current = 0;
+    if (comboTimeoutRef.current !== null) {
+      window.clearTimeout(comboTimeoutRef.current);
+      comboTimeoutRef.current = null;
+    }
+    setOverclockSecondsLeft(0);
+    setFrenzySecondsLeft(0);
+    setOverclockCharge(0);
+    setComboCount(0);
+    setEmpCooldownLeft(0);
+    setEmpSurgeSecondsLeft(0);
+    setActiveEvent(null);
+  }, []);
+
+  const startAscension = useCallback(() => {
     const prev = getClientSnapshot().game;
-    if (prev.contAsc <= 0) return;
+    if (prev.isAscending || prev.contAsc <= 0) return;
 
     const echoBonus =
       hasPrestigeSkill(prev, "ascension_echo") && prev.contAsc >= 2 ? 1 : 0;
     const currencyGain = prev.contAsc + echoBonus;
     const nextPrestigeLevel = prev.prestigeLevel + prev.contAsc;
     const nextPrestigeCurrency = prev.prestigeCurrency + currencyGain;
-    const newMult = getPrestigeMultiplier(nextPrestigeLevel, prev.prestigeSkills);
-    const { upgrades: nextUpgrades, startingBits } = createUpgradesForNewRun(
-      prev.prestigeSkills
+    const progress = computePrestigeProgress(
+      prev.totalBitsEarned,
+      nextPrestigeLevel
     );
+
+    resetTemporaryEffects();
+    stopHoldClick();
 
     const draft: GameState = {
       ...prev,
-      bits: startingBits,
-      contAsc: 0,
+      bits: 0,
+      contAsc: progress.pending,
+      nextAscBits: progress.nextThreshold,
       prestigeLevel: nextPrestigeLevel,
       prestigeCurrency: nextPrestigeCurrency,
       ascensionCount: prev.ascensionCount + 1,
-      upgrades: nextUpgrades,
+      upgrades: createInitialUpgrades(false),
+      isAscending: true,
     };
-
-    autoClickAccRef.current = 0;
 
     const { nextAchievements, newlyUnlocked } = evaluateAchievements(draft);
     commitGameState({ ...draft, achievements: nextAchievements }, "immediate");
@@ -878,10 +875,50 @@ export function useClickerGame() {
     }
 
     pushToast(
-      "ASCENSÃO CONCLUÍDA!",
-      `Multiplicador global: ${newMult.toFixed(2)}x (+${currencyGain} pt de habilidade${
-        echoBonus > 0 ? " com Eco!" : ""
-      }).`,
+      "PLANO DE ASCENSÃO ABERTO!",
+      `+${currencyGain} pt(s) de habilidade${echoBonus > 0 ? " (com Eco!)" : ""}. Monte sua árvore e inicie a nova run!`,
+      "prestige"
+    );
+    for (const ach of newlyUnlocked) {
+      pushToast(`CONQUISTA: ${ach.titulo}`, ach.descricao, "achievement");
+    }
+  }, [pushToast, resetTemporaryEffects, stopHoldClick]);
+
+  const completeAscension = useCallback(() => {
+    const prev = getClientSnapshot().game;
+    if (!prev.isAscending) return;
+
+    const { upgrades: nextUpgrades, startingBits } = createUpgradesForNewRun(
+      prev.prestigeSkills
+    );
+    const newMult = getPrestigeMultiplier(
+      prev.prestigeLevel,
+      prev.prestigeSkills
+    );
+    const progress = computePrestigeProgress(
+      prev.totalBitsEarned,
+      prev.prestigeLevel
+    );
+
+    const draft: GameState = {
+      ...prev,
+      bits: startingBits,
+      contAsc: progress.pending,
+      nextAscBits: progress.nextThreshold,
+      upgrades: nextUpgrades,
+      isAscending: false,
+    };
+
+    const { nextAchievements, newlyUnlocked } = evaluateAchievements(draft);
+    commitGameState({ ...draft, achievements: nextAchievements }, "immediate");
+
+    if (prev.soundEnabled) {
+      playAscendSound();
+    }
+
+    pushToast(
+      "NOVA RUN INICIADA!",
+      `Sistema reiniciado com ${newMult.toFixed(2)}x de prestígio e ${prev.prestigeSkills.length} nó(s) ativo(s)!`,
       "prestige"
     );
     for (const ach of newlyUnlocked) {
@@ -911,27 +948,6 @@ export function useClickerGame() {
       pushToast("JOGO SALVO", "Progresso gravado no navegador.", "info");
     }
   }, [pushToast]);
-
-  const resetTemporaryEffects = useCallback(() => {
-    overclockSecRef.current = 0;
-    frenzySecRef.current = 0;
-    overclockChargeRef.current = 0;
-    comboCountRef.current = 0;
-    empCooldownRef.current = 0;
-    empSurgeRef.current = 0;
-    autoClickAccRef.current = 0;
-    if (comboTimeoutRef.current !== null) {
-      window.clearTimeout(comboTimeoutRef.current);
-      comboTimeoutRef.current = null;
-    }
-    setOverclockSecondsLeft(0);
-    setFrenzySecondsLeft(0);
-    setOverclockCharge(0);
-    setComboCount(0);
-    setEmpCooldownLeft(0);
-    setEmpSurgeSecondsLeft(0);
-    setActiveEvent(null);
-  }, []);
 
   const exportSave = useCallback(() => {
     return exportSaveCode(getClientSnapshot().game);
@@ -996,7 +1012,8 @@ export function useClickerGame() {
     buyUpgrade,
     buyPrestigeSkill,
     respecPrestigeTree,
-    ascend,
+    startAscension,
+    completeAscension,
     renamePc,
     toggleSound,
     manualSave,

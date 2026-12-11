@@ -7,6 +7,7 @@ import { AscensionPanel } from "@/components/AscensionPanel";
 import { ClickerCore } from "@/components/ClickerCore";
 import { HeaderBar } from "@/components/HeaderBar";
 import { OfflineModal } from "@/components/OfflineModal";
+import { PrestigeTree } from "@/components/PrestigeTree";
 import { ShopPanel } from "@/components/ShopPanel";
 import { ToastContainer } from "@/components/ToastContainer";
 import { useClickerGame } from "@/hooks/useClickerGame";
@@ -42,7 +43,8 @@ export default function HomePage() {
     buyUpgrade,
     buyPrestigeSkill,
     respecPrestigeTree,
-    ascend,
+    startAscension,
+    completeAscension,
     renamePc,
     toggleSound,
     manualSave,
@@ -163,9 +165,7 @@ export default function HomePage() {
             {activeTab === "ascension" && (
               <AscensionPanel
                 state={state}
-                onAscend={ascend}
-                onBuySkill={buyPrestigeSkill}
-                onRespecTree={respecPrestigeTree}
+                onStartAscension={startAscension}
               />
             )}
             {activeTab === "stats" && <AchievementsStatsPanel state={state} />}
@@ -180,7 +180,16 @@ export default function HomePage() {
 
       <ToastContainer toasts={toasts} />
 
-      {offlineReport && (
+      {state.isAscending && (
+        <PrestigeTree
+          state={state}
+          onBuySkill={buyPrestigeSkill}
+          onRespec={respecPrestigeTree}
+          onCompleteAscension={completeAscension}
+        />
+      )}
+
+      {offlineReport && !state.isAscending && (
         <OfflineModal report={offlineReport} onDismiss={dismissOfflineReport} />
       )}
     </div>

@@ -12,9 +12,8 @@ import {
   Gauge,
   Infinity as InfinityIcon,
   Lock,
-  Maximize2,
-  Minimize2,
   MousePointerClick,
+  Play,
   Radio,
   RotateCcw,
   Sparkles,
@@ -27,6 +26,8 @@ import {
   arePrerequisitesMet,
   canBuyPrestigeSkill,
   GameState,
+  getGlobalSkillMultiplier,
+  getPrestigeMultiplier,
   getPrestigeSkillDef,
   getSpentPrestigePoints,
   hasPrestigeSkill,
@@ -42,6 +43,7 @@ interface PrestigeTreeProps {
   state: GameState;
   onBuySkill: (skillId: PrestigeSkillId) => void;
   onRespec: () => void;
+  onCompleteAscension: () => void;
 }
 
 const BRANCH_META: Record<
@@ -170,11 +172,11 @@ export function PrestigeTree({
   state,
   onBuySkill,
   onRespec,
+  onCompleteAscension,
 }: PrestigeTreeProps) {
   const [selectedId, setSelectedId] = useState<PrestigeSkillId>("kernel_boot");
-  const [zoom, setZoom] = useState(0.56);
-  const [pan, setPan] = useState({ x: -135, y: 8 });
-  const [expanded, setExpanded] = useState(false);
+  const [zoom, setZoom] = useState(0.76);
+  const [pan, setPan] = useState({ x: 30, y: 10 });
   const [confirmRespec, setConfirmRespec] = useState(false);
 
   const draggingRef = useRef(false);
@@ -186,21 +188,13 @@ export function PrestigeTree({
   const selectedReqsMet = arePrerequisitesMet(state, selectedSkill.id);
   const selectedCanBuy = canBuyPrestigeSkill(state, selectedSkill.id);
   const selectedMeta = BRANCH_META[selectedSkill.branch];
+  const totalGlobalMult =
+    getPrestigeMultiplier(state.prestigeLevel, state.prestigeSkills) *
+    getGlobalSkillMultiplier(state.prestigeSkills);
 
-  const resetView = (isExpanded = expanded) => {
-    if (isExpanded) {
-      setZoom(0.76);
-      setPan({ x: 40, y: 12 });
-    } else {
-      setZoom(0.56);
-      setPan({ x: -135, y: 8 });
-    }
-  };
-
-  const toggleExpand = () => {
-    const next = !expanded;
-    setExpanded(next);
-    resetView(next);
+  const resetView = () => {
+    setZoom(0.76);
+    setPan({ x: 30, y: 10 });
   };
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -237,109 +231,98 @@ export function PrestigeTree({
     setZoom((z) => Math.max(0.38, Math.min(1.25, Number((z + delta).toFixed(2)))));
   };
 
-  const treeContent = (
-    <div
-      className={`flex flex-col rounded-xl border border-fuchsia-500/35 bg-[#060b16] ${
-        expanded
-          ? "fixed inset-3 z-50 shadow-[0_0_60px_rgba(0,0,0,0.85)]"
-          : "relative"
-      }`}
-    >
-      {/* Barra superior da árvore */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/90 px-3.5 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="inline-flex items-center gap-1.5 text-xs font-extrabold tracking-[0.16em] text-fuchsia-300 uppercase">
-            <Cpu className="h-4 w-4" />
-            Árvore de Prestígio
-          </h3>
-          <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-slate-300">
-            {state.prestigeSkills.length} / {PRESTIGE_SKILLS.length} nós
-          </span>
-          <span className="rounded border border-fuchsia-400/40 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] font-bold text-fuchsia-200">
-            Disponível: {state.prestigeCurrency} pt(s)
-          </span>
-        </div>
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-slate-950/90 p-2 backdrop-blur-md sm:p-4">
+      <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-fuchsia-500/45 bg-[#060b16] shadow-[0_0_60px_rgba(0,0,0,0.9)]">
+        {/* Barra superior do Plano de Ascensão */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/95 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="inline-flex items-center gap-1.5 text-xs font-extrabold tracking-[0.18em] text-fuchsia-300 uppercase sm:text-sm">
+              <Cpu className="h-4 w-4" />
+              Plano de Ascensão — Árvore de Prestígio
+            </h2>
+            <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-slate-300">
+              {state.prestigeSkills.length} / {PRESTIGE_SKILLS.length} nós
+            </span>
+            <span className="rounded border border-fuchsia-400/50 bg-fuchsia-500/20 px-2.5 py-0.5 text-xs font-extrabold text-fuchsia-200">
+              Disponível: {state.prestigeCurrency} pt(s)
+            </span>
+            <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+              Bônus Total: {totalGlobalMult.toFixed(2)}x
+            </span>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => adjustZoom(-0.1)}
-            className="cursor-pointer rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:bg-slate-800"
-            title="Diminuir zoom"
-          >
-            <ZoomOut className="h-3.5 w-3.5" />
-          </button>
-          <span className="min-w-10 text-center text-[11px] font-bold text-slate-400">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => adjustZoom(0.1)}
-            className="cursor-pointer rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:bg-slate-800"
-            title="Aumentar zoom"
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => resetView()}
-            className="cursor-pointer rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-slate-300 uppercase hover:bg-slate-800"
-          >
-            Centralizar
-          </button>
-          <button
-            type="button"
-            onClick={toggleExpand}
-            className="inline-flex cursor-pointer items-center gap-1 rounded border border-cyan-400/40 bg-cyan-500/10 px-2 py-1 text-[10px] font-bold text-cyan-200 uppercase hover:bg-cyan-500/20"
-            title={expanded ? "Minimizar árvore" : "Expandir em tela cheia"}
-          >
-            {expanded ? (
-              <>
-                <Minimize2 className="h-3 w-3" />
-                Fechar
-              </>
-            ) : (
-              <>
-                <Maximize2 className="h-3 w-3" />
-                Expandir
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => adjustZoom(-0.1)}
+              className="cursor-pointer rounded border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+              title="Diminuir zoom"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <span className="min-w-10 text-center text-[11px] font-bold text-slate-400">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => adjustZoom(0.1)}
+              className="cursor-pointer rounded border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+              title="Aumentar zoom"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={resetView}
+              className="cursor-pointer rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[10px] font-bold text-slate-300 uppercase hover:bg-slate-800"
+            >
+              Centralizar
+            </button>
 
-          {spentPoints > 0 &&
-            (confirmRespec ? (
-              <div className="flex items-center gap-1 rounded border border-amber-400/50 bg-amber-950/50 px-2 py-0.5 text-[10px]">
+            {spentPoints > 0 &&
+              (confirmRespec ? (
+                <div className="flex items-center gap-1 rounded border border-amber-400/50 bg-amber-950/50 px-2 py-1 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRespec();
+                      setConfirmRespec(false);
+                    }}
+                    className="cursor-pointer rounded bg-amber-400 px-2 py-0.5 font-extrabold text-slate-950 hover:bg-amber-300"
+                  >
+                    Reembolsar +{spentPoints}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRespec(false)}
+                    className="cursor-pointer px-1 text-slate-300 hover:text-white"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    onRespec();
-                    setConfirmRespec(false);
-                  }}
-                  className="cursor-pointer rounded bg-amber-400 px-1.5 py-0.5 font-extrabold text-slate-950 hover:bg-amber-300"
+                  onClick={() => setConfirmRespec(true)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[10px] font-bold text-rose-300 uppercase hover:bg-rose-500/20"
+                  title="Reembolsar todos os pontos gastos na árvore"
                 >
-                  Reembolsar +{spentPoints}
+                  <RotateCcw className="h-3 w-3" />
+                  Respec
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmRespec(false)}
-                  className="cursor-pointer px-1 text-slate-300 hover:text-white"
-                >
-                  Cancelar
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmRespec(true)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] font-bold text-rose-300 uppercase hover:bg-rose-500/20"
-                title="Reembolsar todos os pontos gastos na árvore"
-              >
-                <RotateCcw className="h-3 w-3" />
-                Respec
-              </button>
-            ))}
+              ))}
+
+            <button
+              type="button"
+              onClick={onCompleteAscension}
+              className="ml-1 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-400 to-cyan-400 px-3.5 py-1.5 text-xs font-extrabold tracking-wider text-slate-950 uppercase shadow-[0_0_20px_rgba(0,255,157,0.3)] transition hover:brightness-110"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              Iniciar Nova Run
+            </button>
+          </div>
         </div>
-      </div>
 
       {/* Legenda dos ramos */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900 bg-slate-950/60 px-3.5 py-1.5 text-[10px] text-slate-400">
@@ -364,9 +347,7 @@ export function PrestigeTree({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`relative w-full cursor-grab overflow-hidden bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.07),transparent_65%)] select-none active:cursor-grabbing ${
-          expanded ? "flex-1" : "h-[430px]"
-        }`}
+        className="relative w-full flex-1 cursor-grab overflow-hidden bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.07),transparent_65%)] select-none active:cursor-grabbing"
         style={{
           backgroundImage:
             "radial-gradient(rgba(148,163,184,0.12) 1px, transparent 1px)",
@@ -589,18 +570,7 @@ export function PrestigeTree({
           )}
         </div>
       </div>
+      </div>
     </div>
-  );
-
-  return (
-    <>
-      {expanded && (
-        <div
-          className="fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-sm"
-          onClick={() => setExpanded(false)}
-        />
-      )}
-      {treeContent}
-    </>
   );
 }

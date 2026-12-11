@@ -16,6 +16,7 @@ import {
 import type { CyberEvent, FloatingGain } from "@/hooks/useClickerGame";
 import {
   calculateTotalBonus,
+  computePrestigeProgress,
   formatNumber,
   GameState,
   getAutoSpeedMultiplier,
@@ -93,7 +94,11 @@ export function ClickerCore({
   const clicksPerManual = getClicksPerManualAction(state);
   const bitsPerSec = getBitsPerSecond(state, activeTempMultiplier);
   const critCfg = getCritConfig(state);
-  const progressPct = Math.min(100, (state.bits / state.nextAscBits) * 100);
+  const prestigeProgress = computePrestigeProgress(
+    state.totalBitsEarned,
+    state.prestigeLevel
+  );
+  const progressPct = prestigeProgress.progressPct;
   const isBoosted = activeTempMultiplier > 1;
 
   const [eventNow, setEventNow] = useState(() => Date.now());
@@ -411,7 +416,8 @@ export function ClickerCore({
             Próximo ponto de prestígio
           </span>
           <span className="text-slate-300">
-            {formatNumber(state.bits, 0)} / {formatNumber(state.nextAscBits, 0)} Bits
+            {formatNumber(state.totalBitsEarned, 0)} /{" "}
+            {formatNumber(prestigeProgress.nextThreshold, 0)} Bits totais
           </span>
         </div>
         <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-900 ring-1 ring-cyan-500/20">

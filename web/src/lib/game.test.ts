@@ -3,12 +3,14 @@ import { describe, it } from "node:test";
 import {
   applyOfflineProgress,
   canBuyPrestigeSkill,
+  computePrestigeProgress,
   createInitialState,
   createInitialUpgrades,
   createUpgradesForNewRun,
   evaluateAchievements,
   exportSaveCode,
   formatNumber,
+  getBitsForPrestigePoint,
   getBitsPerClick,
   getBitsPerSecond,
   getBulkPurchaseInfo,
@@ -18,6 +20,7 @@ import {
   getPrestigeMultiplier,
   getShopDiscountMultiplier,
   getSpentPrestigePoints,
+  getTotalPrestigeFromBits,
   importSaveCode,
   MAX_OFFLINE_SECONDS,
   PRESTIGE_SKILLS,
@@ -206,5 +209,21 @@ describe("game.ts — motor e economia", () => {
     const { nextAchievements } = evaluateAchievements(rich);
     assert.ok(nextAchievements.includes("tree_architect"));
     assert.ok(nextAchievements.includes("omega_ascended"));
+  });
+
+  it("escala pontos de prestígio de forma proporcional com curva 1000 * n^2.5", () => {
+    assert.equal(getTotalPrestigeFromBits(999), 0);
+    assert.equal(getTotalPrestigeFromBits(1_000), 1);
+    assert.equal(getBitsForPrestigePoint(1), 1_000);
+    assert.equal(getTotalPrestigeFromBits(100_000_000), 100);
+
+    const p1 = computePrestigeProgress(1_000, 0);
+    assert.equal(p1.pending, 1);
+    assert.equal(p1.nextThreshold, getBitsForPrestigePoint(2));
+
+    // Gastar bits não perde progresso, pois usa totalBitsEarned; após ascender, pending zera
+    const afterAscend = computePrestigeProgress(1_000, 1);
+    assert.equal(afterAscend.pending, 0);
+    assert.equal(afterAscend.nextThreshold, getBitsForPrestigePoint(2));
   });
 });
