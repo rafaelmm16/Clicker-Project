@@ -23,7 +23,10 @@ export default function HomePage() {
     lastBitChar,
     overclockCharge,
     overclockSecondsLeft,
+    overclockDurationMax,
+    overclockMultiplier,
     frenzySecondsLeft,
+    frenzyMultiplier,
     comboCount,
     comboMultiplier,
     empCooldownLeft,
@@ -38,6 +41,7 @@ export default function HomePage() {
     claimEvent,
     buyUpgrade,
     buyPrestigeSkill,
+    respecPrestigeTree,
     ascend,
     renamePc,
     toggleSound,
@@ -76,7 +80,10 @@ export default function HomePage() {
             floatingGains={floatingGains}
             overclockCharge={overclockCharge}
             overclockSecondsLeft={overclockSecondsLeft}
+            overclockDurationMax={overclockDurationMax}
+            overclockMultiplier={overclockMultiplier}
             frenzySecondsLeft={frenzySecondsLeft}
+            frenzyMultiplier={frenzyMultiplier}
             comboCount={comboCount}
             comboMultiplier={comboMultiplier}
             empCooldownLeft={empCooldownLeft}
@@ -158,6 +165,7 @@ export default function HomePage() {
                 state={state}
                 onAscend={ascend}
                 onBuySkill={buyPrestigeSkill}
+                onRespecTree={respecPrestigeTree}
               />
             )}
             {activeTab === "stats" && <AchievementsStatsPanel state={state} />}

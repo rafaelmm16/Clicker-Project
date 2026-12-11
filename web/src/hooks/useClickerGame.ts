@@ -10,15 +10,18 @@ import {
 import {
   ASCENSION_GROWTH_RATE,
   BuyMode,
+  canBuyPrestigeSkill,
   clearGameState,
   createInitialState,
-  createInitialUpgrades,
+  createUpgradesForNewRun,
   evaluateAchievements,
   exportSaveCode,
   formatNumber,
   GameState,
   getAutoCritChance,
+  getAutoProductionMultiplier,
   getBitsPerClick,
+  getBitsPerSecond,
   getBulkPurchaseInfo,
   getClicksPerManualAction,
   getComboConfig,
@@ -26,14 +29,17 @@ import {
   getCritConfig,
   getEffectiveAutoClicksPerSecond,
   getEmpConfig,
+  getEventConfig,
   getHoldClickIntervalMs,
+  getOverclockConfig,
   getPrestigeMultiplier,
+  getPrestigeSkillDef,
   getShopDiscountMultiplier,
+  getSpentPrestigePoints,
   hasPrestigeSkill,
   importSaveCode,
   loadGameStateWithOffline,
   OfflineReport,
-  PRESTIGE_SKILLS,
   PrestigeSkillId,
   PRICE_GROWTH_RATE,
   saveGameState,
@@ -228,21 +234,33 @@ export function useClickerGame() {
   }, []);
 
   const comboConfig = getComboConfig(state);
-  const comboMultiplier = getComboMultiplier(comboCount, comboConfig.maxMultiplier);
+  const comboMultiplier = getComboMultiplier(
+    comboCount,
+    comboConfig.maxMultiplier,
+    comboConfig.clicksPerStep
+  );
   const empConfig = getEmpConfig(state);
+  const overclockConfig = getOverclockConfig(state);
+  const eventConfig = getEventConfig(state);
 
   const activeTempMultiplier =
-    (overclockSecondsLeft > 0 ? 2 : 1) *
-    (frenzySecondsLeft > 0 ? 5 : 1) *
+    (overclockSecondsLeft > 0 ? overclockConfig.multiplier : 1) *
+    (frenzySecondsLeft > 0 ? eventConfig.frenzyMultiplier : 1) *
     comboMultiplier;
 
   const getCurrentTempMultiplier = useCallback(() => {
     const currentGame = getClientSnapshot().game;
     const cfg = getComboConfig(currentGame);
-    const cMult = getComboMultiplier(comboCountRef.current, cfg.maxMultiplier);
+    const ocCfg = getOverclockConfig(currentGame);
+    const evCfg = getEventConfig(currentGame);
+    const cMult = getComboMultiplier(
+      comboCountRef.current,
+      cfg.maxMultiplier,
+      cfg.clicksPerStep
+    );
     return (
-      (overclockSecRef.current > 0 ? 2 : 1) *
-      (frenzySecRef.current > 0 ? 5 : 1) *
+      (overclockSecRef.current > 0 ? ocCfg.multiplier : 1) *
+      (frenzySecRef.current > 0 ? evCfg.frenzyMultiplier : 1) *
       cMult
     );
   }, []);
@@ -317,14 +335,18 @@ export function useClickerGame() {
       }
 
       // Atualiza barra de Overclock em cliques manuais
+      const ocCfg = getOverclockConfig(prev);
       let triggeredOverclock = false;
       if (manual && overclockSecRef.current === 0) {
-        const nextCharge = Math.min(100, overclockChargeRef.current + 8);
+        const nextCharge = Math.min(
+          100,
+          overclockChargeRef.current + ocCfg.chargePerClick
+        );
         if (nextCharge >= 100) {
           overclockChargeRef.current = 0;
           setOverclockCharge(0);
-          overclockSecRef.current = 10;
-          setOverclockSecondsLeft(10);
+          overclockSecRef.current = ocCfg.durationSec;
+          setOverclockSecondsLeft(ocCfg.durationSec);
           triggeredOverclock = true;
         } else {
           overclockChargeRef.current = nextCharge;
@@ -332,9 +354,20 @@ export function useClickerGame() {
         }
       }
 
-      const effectiveTempMult = triggeredOverclock ? tempMult * 2 : tempMult;
-      const gain =
-        getBitsPerClick(prev, effectiveTempMult) * clickCount * critMult;
+      const effectiveTempMult = triggeredOverclock
+        ? tempMult * ocCfg.multiplier
+        : tempMult;
+      const autoMult =
+        !manual && !options?.empUsed
+          ? getAutoProductionMultiplier(prev.prestigeSkills)
+          : 1;
+      const synergyBonus =
+        manual && hasPrestigeSkill(prev, "neural_synergy")
+          ? getBitsPerSecond(prev, effectiveTempMult) * 0.2
+          : 0;
+      const perClickGain =
+        getBitsPerClick(prev, effectiveTempMult) * autoMult + synergyBonus;
+      const gain = perClickGain * clickCount * critMult;
       const nextBits = prev.bits + gain;
 
       let nextContAsc = prev.contAsc;
@@ -392,7 +425,7 @@ export function useClickerGame() {
       if (triggeredOverclock) {
         pushToast(
           "OVERCLOCK ATIVADO!",
-          "Produção em 2x por 10 segundos!",
+          `Produção em ${ocCfg.multiplier}x por ${ocCfg.durationSec} segundos!`,
           "prestige"
         );
       }
@@ -456,13 +489,21 @@ export function useClickerGame() {
     empSurgeRef.current = cfg.surgeDurationSec;
     setEmpSurgeSecondsLeft(cfg.surgeDurationSec);
 
+    if (cfg.triggersOverclockSec > 0) {
+      const nextOc = Math.max(overclockSecRef.current, cfg.triggersOverclockSec);
+      overclockSecRef.current = nextOc;
+      setOverclockSecondsLeft(nextOc);
+    }
+
     if (prev.soundEnabled) {
       playEmpSound();
     }
 
     pushToast(
       "PULSO EMP DISPARADO!",
-      `Rajada de ${cfg.burstClicks} cliques críticos + 100% crítico por ${cfg.surgeDurationSec}s!`,
+      `Rajada de ${cfg.burstClicks} cliques críticos + 100% crítico por ${cfg.surgeDurationSec}s${
+        cfg.triggersOverclockSec > 0 ? ` + Overclock ${cfg.triggersOverclockSec}s` : ""
+      }!`,
       "prestige"
     );
 
@@ -479,7 +520,8 @@ export function useClickerGame() {
     const fastTimer = window.setInterval(() => {
       const currentGame = getClientSnapshot().game;
       const effectiveCps = getEffectiveAutoClicksPerSecond(
-        currentGame.upgrades
+        currentGame.upgrades,
+        currentGame.prestigeSkills
       );
       if (effectiveCps <= 0) return;
 
@@ -527,21 +569,26 @@ export function useClickerGame() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Spawner de Eventos Aleatórios ("Pacote Criptografado") a cada 35-55s
+  // Spawner de Eventos Aleatórios ("Pacote Criptografado") escalando com habilidades
   useEffect(() => {
     let spawnTimeout = 0;
     let expireTimeout = 0;
 
     const scheduleNext = () => {
-      const delayMs = (35 + Math.random() * 20) * 1000;
+      const evCfg = getEventConfig(getClientSnapshot().game);
+      const delayMs =
+        (evCfg.minDelaySec +
+          Math.random() * (evCfg.maxDelaySec - evCfg.minDelaySec)) *
+        1000;
       spawnTimeout = window.setTimeout(() => {
+        const liveCfg = getEventConfig(getClientSnapshot().game);
         const isFrenzy = Math.random() > 0.45;
-        const durationMs = 12_000;
+        const durationMs = liveCfg.visibleMs;
         const ev: CyberEvent = {
           id: nextIdRef.current++,
           kind: isFrenzy ? "frenzy" : "jackpot",
           label: isFrenzy
-            ? "GLITCH DETECTADO: Frenesi 5x (15s)"
+            ? `GLITCH DETECTADO: Frenesi ${liveCfg.frenzyMultiplier}x (${liveCfg.frenzyDurationSec}s)`
             : "PACOTE CRIPTOGRAFADO: Chuva de Bits!",
           expiresAt: Date.now() + durationMs,
           durationMs,
@@ -568,6 +615,7 @@ export function useClickerGame() {
     setActiveEvent(null);
 
     const prev = getClientSnapshot().game;
+    const evCfg = getEventConfig(prev);
     if (prev.soundEnabled) {
       playEventSound();
     }
@@ -576,11 +624,19 @@ export function useClickerGame() {
     let bonusBits = 0;
 
     if (ev.kind === "frenzy") {
-      frenzySecRef.current = 15;
-      setFrenzySecondsLeft(15);
-      pushToast("FRENESI 5X ATIVADO!", "Todos os ganhos multiplicados por 5x por 15s!", "prestige");
+      frenzySecRef.current = evCfg.frenzyDurationSec;
+      setFrenzySecondsLeft(evCfg.frenzyDurationSec);
+      pushToast(
+        `FRENESI ${evCfg.frenzyMultiplier}X ATIVADO!`,
+        `Todos os ganhos multiplicados por ${evCfg.frenzyMultiplier}x por ${evCfg.frenzyDurationSec}s!`,
+        "prestige"
+      );
     } else {
-      bonusBits = Math.max(25, getBitsPerClick(prev, getCurrentTempMultiplier()) * 25);
+      bonusBits = Math.max(
+        25,
+        getBitsPerClick(prev, getCurrentTempMultiplier()) *
+          evCfg.jackpotClickMultiplier
+      );
       nextBits += bonusBits;
       pushToast(
         "PACOTE DESCRIPTOGRAFADO!",
@@ -714,10 +770,10 @@ export function useClickerGame() {
   const buyPrestigeSkill = useCallback(
     (skillId: PrestigeSkillId) => {
       const prev = getClientSnapshot().game;
-      if (hasPrestigeSkill(prev, skillId)) return;
+      if (!canBuyPrestigeSkill(prev, skillId)) return;
 
-      const def = PRESTIGE_SKILLS.find((s) => s.id === skillId);
-      if (!def || prev.prestigeCurrency < def.custo) return;
+      const def = getPrestigeSkillDef(skillId);
+      if (!def) return;
 
       let nextUpgrades = prev.upgrades;
       if (skillId === "start_auto") {
@@ -726,6 +782,24 @@ export function useClickerGame() {
             ? { ...u, quantidade: 1, preco: u.preco * PRICE_GROWTH_RATE }
             : u
         );
+      } else if (skillId === "self_replicator") {
+        nextUpgrades = prev.upgrades.map((u) => {
+          if (u.id === "autoclicker" && u.quantidade < 5) {
+            return {
+              ...u,
+              quantidade: 5,
+              preco: u.precoBase * Math.pow(PRICE_GROWTH_RATE, 5),
+            };
+          }
+          if (u.id === "turbo_bus" && u.quantidade < 1) {
+            return {
+              ...u,
+              quantidade: 1,
+              preco: u.precoBase * PRICE_GROWTH_RATE,
+            };
+          }
+          return u;
+        });
       }
 
       const draft: GameState = {
@@ -741,7 +815,7 @@ export function useClickerGame() {
       if (prev.soundEnabled) {
         playBuySound();
       }
-      pushToast("HABILIDADE DESBLOQUEADA!", `${def.nome}: ${def.descricao}`, "prestige");
+      pushToast("NÓ DESBLOQUEADO!", `${def.nome}: ${def.descricao}`, "prestige");
       for (const ach of newlyUnlocked) {
         pushToast(`CONQUISTA: ${ach.titulo}`, ach.descricao, "achievement");
       }
@@ -749,23 +823,49 @@ export function useClickerGame() {
     [pushToast]
   );
 
+  const respecPrestigeTree = useCallback(() => {
+    const prev = getClientSnapshot().game;
+    const spent = getSpentPrestigePoints(prev);
+    if (spent <= 0 && prev.prestigeSkills.length === 0) return;
+
+    const draft: GameState = {
+      ...prev,
+      prestigeCurrency: prev.prestigeCurrency + spent,
+      prestigeSkills: [],
+    };
+    commitGameState(draft, "immediate");
+    if (prev.soundEnabled) {
+      playBuySound();
+    }
+    pushToast(
+      "ÁRVORE RESETADA!",
+      `+${spent} ponto(s) de habilidade reembolsado(s) para redistribuir.`,
+      "info"
+    );
+  }, [pushToast]);
+
   const ascend = useCallback(() => {
     const prev = getClientSnapshot().game;
     if (prev.contAsc <= 0) return;
 
+    const echoBonus =
+      hasPrestigeSkill(prev, "ascension_echo") && prev.contAsc >= 2 ? 1 : 0;
+    const currencyGain = prev.contAsc + echoBonus;
     const nextPrestigeLevel = prev.prestigeLevel + prev.contAsc;
-    const nextPrestigeCurrency = prev.prestigeCurrency + prev.contAsc;
-    const newMult = getPrestigeMultiplier(nextPrestigeLevel);
-    const hasFreeAuto = hasPrestigeSkill(prev, "start_auto");
+    const nextPrestigeCurrency = prev.prestigeCurrency + currencyGain;
+    const newMult = getPrestigeMultiplier(nextPrestigeLevel, prev.prestigeSkills);
+    const { upgrades: nextUpgrades, startingBits } = createUpgradesForNewRun(
+      prev.prestigeSkills
+    );
 
     const draft: GameState = {
       ...prev,
-      bits: 0,
+      bits: startingBits,
       contAsc: 0,
       prestigeLevel: nextPrestigeLevel,
       prestigeCurrency: nextPrestigeCurrency,
       ascensionCount: prev.ascensionCount + 1,
-      upgrades: createInitialUpgrades(hasFreeAuto),
+      upgrades: nextUpgrades,
     };
 
     autoClickAccRef.current = 0;
@@ -779,7 +879,9 @@ export function useClickerGame() {
 
     pushToast(
       "ASCENSÃO CONCLUÍDA!",
-      `Multiplicador global: ${newMult.toFixed(2)}x (+${prev.contAsc} pt de habilidade).`,
+      `Multiplicador global: ${newMult.toFixed(2)}x (+${currencyGain} pt de habilidade${
+        echoBonus > 0 ? " com Eco!" : ""
+      }).`,
       "prestige"
     );
     for (const ach of newlyUnlocked) {
@@ -875,7 +977,10 @@ export function useClickerGame() {
     lastBitChar,
     overclockCharge,
     overclockSecondsLeft,
+    overclockDurationMax: overclockConfig.durationSec,
+    overclockMultiplier: overclockConfig.multiplier,
     frenzySecondsLeft,
+    frenzyMultiplier: eventConfig.frenzyMultiplier,
     comboCount,
     comboMultiplier,
     empCooldownLeft,
@@ -890,6 +995,7 @@ export function useClickerGame() {
     claimEvent,
     buyUpgrade,
     buyPrestigeSkill,
+    respecPrestigeTree,
     ascend,
     renamePc,
     toggleSound,

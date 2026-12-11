@@ -22,9 +22,15 @@ export function AchievementsStatsPanel({ state }: AchievementsStatsPanelProps) {
   const unlockedCount = state.achievements.length;
   const totalUpgrades = getTotalUpgradesOwned(state.upgrades);
   const bitsPerClick = getBitsPerClick(state);
-  const autoClicksPerSec = getEffectiveAutoClicksPerSecond(state.upgrades);
+  const autoClicksPerSec = getEffectiveAutoClicksPerSecond(
+    state.upgrades,
+    state.prestigeSkills
+  );
   const bitsPerSec = getBitsPerSecond(state);
-  const prestigeMult = getPrestigeMultiplier(state.prestigeLevel);
+  const prestigeMult = getPrestigeMultiplier(
+    state.prestigeLevel,
+    state.prestigeSkills
+  );
   const tier = getPcTier(state.totalBitsEarned);
 
   return (

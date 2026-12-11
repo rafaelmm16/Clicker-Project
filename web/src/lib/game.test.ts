@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   applyOfflineProgress,
+  canBuyPrestigeSkill,
   createInitialState,
   createInitialUpgrades,
+  createUpgradesForNewRun,
   evaluateAchievements,
   exportSaveCode,
   formatNumber,
@@ -11,9 +13,14 @@ import {
   getBitsPerSecond,
   getBulkPurchaseInfo,
   getComboMultiplier,
+  getEmpConfig,
   getHoldClickIntervalMs,
+  getPrestigeMultiplier,
+  getShopDiscountMultiplier,
+  getSpentPrestigePoints,
   importSaveCode,
   MAX_OFFLINE_SECONDS,
+  PRESTIGE_SKILLS,
   PRICE_GROWTH_RATE,
 } from "./game.ts";
 
@@ -136,5 +143,68 @@ describe("game.ts — motor e economia", () => {
 
     assert.equal(importSaveCode("codigo-invalido"), null);
     assert.equal(importSaveCode(""), null);
+  });
+
+  it("valida integridade, pré-requisitos e custos da Árvore de Prestígio (32 nós)", () => {
+    assert.equal(PRESTIGE_SKILLS.length, 32);
+    const ids = new Set(PRESTIGE_SKILLS.map((s) => s.id));
+    assert.equal(ids.size, PRESTIGE_SKILLS.length);
+
+    for (const skill of PRESTIGE_SKILLS) {
+      for (const req of skill.requires) {
+        assert.ok(
+          ids.has(req),
+          `Pré-requisito inexistente ${req} no nó ${skill.id}`
+        );
+      }
+    }
+
+    const base = { ...createInitialState(), prestigeCurrency: 10 };
+    assert.equal(canBuyPrestigeSkill(base, "kernel_boot"), true);
+    assert.equal(canBuyPrestigeSkill(base, "rapid_fire"), false);
+
+    const withRoot = { ...base, prestigeSkills: ["kernel_boot" as const] };
+    assert.equal(canBuyPrestigeSkill(withRoot, "rapid_fire"), true);
+    assert.equal(canBuyPrestigeSkill(withRoot, "crit_mastery"), false);
+    assert.equal(getSpentPrestigePoints(withRoot), 1);
+  });
+
+  it("aplica efeitos avançados da árvore de prestígio (economia, EMP, kit inicial e conquistas)", () => {
+    const rich = {
+      ...createInitialState(),
+      prestigeLevel: 10,
+      prestigeSkills: [
+        "kernel_boot" as const,
+        "shop_discount" as const,
+        "wholesale_deal" as const,
+        "quantum_economy" as const,
+        "starter_pack" as const,
+        "self_replicator" as const,
+        "emp_overdrive" as const,
+        "emp_capacitor" as const,
+        "emp_singularity" as const,
+        "omega_singularity" as const,
+      ],
+    };
+
+    assert.equal(getShopDiscountMultiplier(rich), 0.55);
+    assert.equal(getPrestigeMultiplier(rich.prestigeLevel, rich.prestigeSkills), 7);
+    assert.equal(getEmpConfig(rich).cooldownSec, 13);
+    assert.equal(getEmpConfig(rich).burstClicks, 100);
+
+    const run = createUpgradesForNewRun(rich.prestigeSkills);
+    assert.equal(run.startingBits, 250);
+    assert.equal(
+      run.upgrades.find((u) => u.id === "autoclicker")?.quantidade,
+      5
+    );
+    assert.equal(
+      run.upgrades.find((u) => u.id === "disquete")?.quantidade,
+      5
+    );
+
+    const { nextAchievements } = evaluateAchievements(rich);
+    assert.ok(nextAchievements.includes("tree_architect"));
+    assert.ok(nextAchievements.includes("omega_ascended"));
   });
 });

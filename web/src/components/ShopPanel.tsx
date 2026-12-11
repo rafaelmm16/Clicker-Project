@@ -102,7 +102,7 @@ export function ShopPanel({
             </h2>
             {hasDiscount && (
               <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
-                -15% CACHE
+                -{Math.round((1 - discount) * 100)}% DESCONTO
               </span>
             )}
           </div>

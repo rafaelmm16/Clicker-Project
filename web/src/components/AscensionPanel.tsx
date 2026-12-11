@@ -1,20 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import {
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  Cpu,
-  Sparkles,
-} from "lucide-react";
+import { AlertTriangle, ArrowRight, Sparkles } from "lucide-react";
+import { PrestigeTree } from "@/components/PrestigeTree";
 import {
   formatNumber,
   GameState,
+  getPrestigeBonusPerPoint,
   getPrestigeMultiplier,
-  hasPrestigeSkill,
-  PRESTIGE_BONUS_PER_POINT,
-  PRESTIGE_SKILLS,
   PrestigeSkillId,
 } from "@/lib/game";
 
@@ -22,18 +15,27 @@ interface AscensionPanelProps {
   state: GameState;
   onAscend: () => void;
   onBuySkill: (skillId: PrestigeSkillId) => void;
+  onRespecTree: () => void;
 }
 
 export function AscensionPanel({
   state,
   onAscend,
   onBuySkill,
+  onRespecTree,
 }: AscensionPanelProps) {
   const [confirming, setConfirming] = useState(false);
 
-  const currentMult = getPrestigeMultiplier(state.prestigeLevel);
+  const bonusPerPoint = getPrestigeBonusPerPoint(state.prestigeSkills);
+  const currentMult = getPrestigeMultiplier(
+    state.prestigeLevel,
+    state.prestigeSkills
+  );
   const projectedLevel = state.prestigeLevel + state.contAsc;
-  const projectedMult = getPrestigeMultiplier(projectedLevel);
+  const projectedMult = getPrestigeMultiplier(
+    projectedLevel,
+    state.prestigeSkills
+  );
   const canAscend = state.contAsc > 0;
 
   return (
@@ -44,8 +46,8 @@ export function AscensionPanel({
         </h2>
         <p className="text-xs text-slate-400">
           Converta prestígio pendente em multiplicador global permanente (+
-          {(PRESTIGE_BONUS_PER_POINT * 100).toFixed(0)}% por nível) e pontos
-          para habilidades permanentes.
+          {(bonusPerPoint * 100).toFixed(0)}% por nível) e pontos para a Árvore
+          de Prestígio.
         </p>
       </div>
 
@@ -159,72 +161,12 @@ export function AscensionPanel({
         </div>
       </div>
 
-      {/* Habilidades Permanentes de Prestígio */}
-      <div>
-        <div className="flex items-center justify-between">
-          <h3 className="inline-flex items-center gap-1.5 text-xs font-bold tracking-[0.18em] text-fuchsia-300 uppercase">
-            <Cpu className="h-4 w-4" />
-            Habilidades Permanentes de Prestígio
-          </h3>
-          <span className="rounded border border-fuchsia-400/40 bg-fuchsia-500/15 px-2 py-0.5 text-xs font-bold text-fuchsia-200">
-            Disponível: {state.prestigeCurrency} pt(s)
-          </span>
-        </div>
-
-        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {PRESTIGE_SKILLS.map((skill) => {
-            const owned = hasPrestigeSkill(state, skill.id);
-            const canBuy = !owned && state.prestigeCurrency >= skill.custo;
-
-            return (
-              <button
-                key={skill.id}
-                type="button"
-                disabled={!canBuy}
-                onClick={() => onBuySkill(skill.id)}
-                className={`flex flex-col justify-between rounded-lg border p-3.5 text-left transition ${
-                  owned
-                    ? "border-emerald-400/50 bg-emerald-950/25"
-                    : canBuy
-                      ? "cursor-pointer border-fuchsia-400/50 bg-slate-950/90 hover:border-cyan-300 hover:bg-fuchsia-950/25"
-                      : "cursor-not-allowed border-slate-800 bg-slate-950/50 opacity-60"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-slate-100">
-                      {skill.nome}
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-400">
-                      {skill.descricao}
-                    </p>
-                  </div>
-                  {owned && (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                  )}
-                </div>
-
-                <div className="mt-3 flex items-center justify-between border-t border-slate-800/80 pt-2 text-xs">
-                  <span className="text-[11px] text-slate-400">
-                    {owned ? "Desbloqueada" : "Permanente"}
-                  </span>
-                  <span
-                    className={`font-bold ${
-                      owned
-                        ? "text-emerald-300"
-                        : canBuy
-                          ? "text-fuchsia-300"
-                          : "text-rose-400"
-                    }`}
-                  >
-                    {owned ? "ATIVA" : `${skill.custo} pt(s)`}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {/* Árvore Gigante de Prestígio */}
+      <PrestigeTree
+        state={state}
+        onBuySkill={onBuySkill}
+        onRespec={onRespecTree}
+      />
     </div>
   );
 }

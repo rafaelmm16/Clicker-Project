@@ -33,7 +33,10 @@ interface ClickerCoreProps {
   floatingGains: FloatingGain[];
   overclockCharge: number;
   overclockSecondsLeft: number;
+  overclockDurationMax: number;
+  overclockMultiplier: number;
   frenzySecondsLeft: number;
+  frenzyMultiplier: number;
   comboCount: number;
   comboMultiplier: number;
   empCooldownLeft: number;
@@ -55,7 +58,10 @@ export function ClickerCore({
   floatingGains,
   overclockCharge,
   overclockSecondsLeft,
+  overclockDurationMax,
+  overclockMultiplier,
   frenzySecondsLeft,
+  frenzyMultiplier,
   comboCount,
   comboMultiplier,
   empCooldownLeft,
@@ -72,9 +78,18 @@ export function ClickerCore({
 }: ClickerCoreProps) {
   const bitsPerClick = getBitsPerClick(state, activeTempMultiplier);
   const basePerClick = 1 + calculateTotalBonus(state.upgrades);
-  const prestigeMult = getPrestigeMultiplier(state.prestigeLevel);
-  const autoClicksPerSec = getEffectiveAutoClicksPerSecond(state.upgrades);
-  const autoSpeedMult = getAutoSpeedMultiplier(state.upgrades);
+  const prestigeMult = getPrestigeMultiplier(
+    state.prestigeLevel,
+    state.prestigeSkills
+  );
+  const autoClicksPerSec = getEffectiveAutoClicksPerSecond(
+    state.upgrades,
+    state.prestigeSkills
+  );
+  const autoSpeedMult = getAutoSpeedMultiplier(
+    state.upgrades,
+    state.prestigeSkills
+  );
   const clicksPerManual = getClicksPerManualAction(state);
   const bitsPerSec = getBitsPerSecond(state, activeTempMultiplier);
   const critCfg = getCritConfig(state);
@@ -215,13 +230,13 @@ export function ClickerCore({
             {overclockSecondsLeft > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full border border-orange-400/70 bg-orange-500/20 px-2.5 py-0.5 text-[11px] font-bold text-orange-200">
                 <Flame className="h-3.5 w-3.5 text-orange-400" />
-                OVERCLOCK 2x ({overclockSecondsLeft}s)
+                OVERCLOCK {overclockMultiplier}x ({overclockSecondsLeft}s)
               </span>
             )}
             {frenzySecondsLeft > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-400/70 bg-fuchsia-500/20 px-2.5 py-0.5 text-[11px] font-bold text-fuchsia-200">
                 <Sparkles className="h-3.5 w-3.5 text-fuchsia-300" />
-                FRENESI 5x ({frenzySecondsLeft}s)
+                FRENESI {frenzyMultiplier}x ({frenzySecondsLeft}s)
               </span>
             )}
             {empSurgeSecondsLeft > 0 && (
@@ -294,7 +309,7 @@ export function ClickerCore({
           <span className="inline-flex items-center gap-1 font-semibold text-orange-300">
             <Flame className="h-3.5 w-3.5" />
             {overclockSecondsLeft > 0
-              ? `OVERCLOCK ATIVO (2x)`
+              ? `OVERCLOCK ATIVO (${overclockMultiplier}x)`
               : "Carga de Overclock"}
           </span>
           <span className="text-slate-300">
@@ -309,7 +324,7 @@ export function ClickerCore({
             style={{
               width: `${
                 overclockSecondsLeft > 0
-                  ? (overclockSecondsLeft / 10) * 100
+                  ? (overclockSecondsLeft / overclockDurationMax) * 100
                   : overclockCharge
               }%`,
             }}
